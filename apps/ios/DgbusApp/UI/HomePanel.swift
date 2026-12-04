@@ -37,6 +37,12 @@ struct HomePanel: View {
                     .buttonStyle(.plain)
                 }
 
+                if home.state.zoomed {
+                    Text("주변 버스는 지도 확대 후 표시")
+                        .font(.system(size: 13)).foregroundStyle(Tokens.muted)
+                        .frame(maxWidth: .infinity).padding(.vertical, 16)
+                }
+
                 ForEach(home.state.nearbyArrivals) { a in
                     ArrivalRow(arrival: a).padding(.horizontal, 16)
                         .onTapGesture { router.push(.route(a.routeId)) }

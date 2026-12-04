@@ -99,7 +99,8 @@ class HomeStoreTest {
     fun zoomModeEmptiesTheList() = runTest {
         val feed = FakeLiveFeed()
         val store = HomeStore(feed, backgroundScope)
-        store.onMapMoved(35.87, 128.60, 4000.0)
+        // The server may still answer `zoom` for a radius the client sent.
+        store.onMapMoved(35.87, 128.60, 900.0)
         store.start()
         runCurrent()
         val sub = feed.opened.single()
@@ -165,5 +166,42 @@ class HomeStoreTest {
         runCurrent()
         assertEquals(2, feed.opened.size)
         assertEquals(LiveTarget.Area(35.5, 128.5, 500.0), feed.opened[1].target)
+    }
+
+    @Test
+    fun wideViewIsClampedLikeTheWeb() = runTest {
+        val feed = FakeLiveFeed()
+        val store = HomeStore(feed, backgroundScope)
+        store.start()
+        store.onMapMoved(35.87, 128.60, 1800.0)
+        runCurrent()
+        assertEquals(LiveTarget.Area(35.87, 128.60, 1000.0), feed.opened.single().target)
+        assertFalse(store.state.value.zoom)
+    }
+
+    @Test
+    fun smallMoveKeepsTheCircle() = runTest {
+        val feed = FakeLiveFeed()
+        val store = HomeStore(feed, backgroundScope)
+        store.start()
+        store.onMapMoved(35.87, 128.60, 800.0)
+        runCurrent()
+        store.onMapMoved(35.8701, 128.6001, 820.0)
+        runCurrent()
+        assertTrue(feed.opened.single().replaced.isEmpty())
+    }
+
+    @Test
+    fun tooWideViewAsksToZoomWithoutSubscribing() = runTest {
+        val feed = FakeLiveFeed()
+        val store = HomeStore(feed, backgroundScope)
+        store.start()
+        store.onMapMoved(35.87, 128.60, 800.0)
+        runCurrent()
+        store.onMapMoved(35.87, 128.60, 4000.0)
+        runCurrent()
+        assertTrue(feed.opened.single().closed)
+        assertTrue(store.state.value.zoom)
+        assertTrue(store.state.value.vehicles.isEmpty())
     }
 }

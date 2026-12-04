@@ -75,7 +75,7 @@ class HomeLogicTest {
 
     @Test
     fun homeStatusTextCoversZoomErrorStarting() {
-        assertEquals("지도를 확대하세요", homeStatusText(true, LiveMode.Precise, ""))
+        assertEquals("주변 버스는 지도 확대 후 표시", homeStatusText(true, LiveMode.Precise, ""))
         assertEquals("끊김", homeStatusText(false, LiveMode.Error, "끊김"))
         assertEquals("버스 정보를 불러오지 못했어요", homeStatusText(false, LiveMode.Error, ""))
         assertEquals("준비 중", homeStatusText(false, LiveMode.Starting, "준비 중"))

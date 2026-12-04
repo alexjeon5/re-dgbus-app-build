@@ -266,6 +266,7 @@ private final class HomeBridge {
                 self.current.vehicles = s.vehicles.compactMap { SharedBackend.map($0) }
                 self.current.nearbyArrivals = s.vehicles.map { SharedBackend.nearbyRow($0) }
                 self.current.loading = s.mode == .starting
+                self.current.zoomed = s.zoom
                 self.cont.yield(self.current)
             }
         }

@@ -58,7 +58,23 @@ class HomeStore internal constructor(
     fun onLocation(lat: Double, lng: Double) = moveTo(LiveTarget.Nearby(lat, lng, nearbyRadius), HomeSource.Nearby)
 
     /** The map settled on a new view (center and radius in meters): switches to the Area target. */
-    fun onMapMoved(lat: Double, lng: Double, r: Double) = moveTo(LiveTarget.Area(lat, lng, r), HomeSource.Area)
+    fun onMapMoved(lat: Double, lng: Double, r: Double) {
+        // Same rules as the web (around.js): a view wider than AREA_ZOOM_OUT_R asks for a closer
+        // map without subscribing; otherwise only the middle (at most AREA_MAX_R) is queried, and a
+        // small move keeps the previous circle so the server starts fewer scanners.
+        if (r > AREA_ZOOM_OUT_R) {
+            intent.update { Intent(null, it.started) }
+            binding.sync()
+            _state.value = HomeUiState(source = HomeSource.Area, mode = LiveMode.Zoom, zoom = true)
+            return
+        }
+        val nr = maxOf(1.0, kotlin.math.round(minOf(r, AREA_MAX_R)))
+        val prev = intent.value.target as? LiveTarget.Area
+        if (prev != null && distanceMeters(prev.lat, prev.lng, lat, lng) <= prev.r * 0.1 &&
+            kotlin.math.abs(nr - prev.r) <= prev.r * 0.15
+        ) return
+        moveTo(LiveTarget.Area(lat, lng, nr), HomeSource.Area)
+    }
 
     private fun moveTo(next: LiveTarget, source: HomeSource) {
         val before = intent.getAndUpdate { Intent(next, it.started) }.target
@@ -105,4 +121,19 @@ class HomeStore internal constructor(
     internal companion object {
         const val DEFAULT_NEARBY_RADIUS = 100.0
     }
+}
+
+/** Web `AREA_MAX_R`: the largest radius the server accepts for an area query (m). */
+internal const val AREA_MAX_R = 1000.0
+
+/** Web `AREA_ZOOM_OUT_R`: a half-diagonal wider than this asks the user to zoom in (m). */
+internal const val AREA_ZOOM_OUT_R = 2500.0
+
+private fun distanceMeters(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
+    val rad = kotlin.math.PI / 180
+    val dLat = (lat2 - lat1) * rad
+    val dLng = (lng2 - lng1) * rad
+    val a = kotlin.math.sin(dLat / 2).let { it * it } +
+        kotlin.math.cos(lat1 * rad) * kotlin.math.cos(lat2 * rad) * kotlin.math.sin(dLng / 2).let { it * it }
+    return 6_371_000.0 * 2 * kotlin.math.atan2(kotlin.math.sqrt(a), kotlin.math.sqrt(1 - a))
 }

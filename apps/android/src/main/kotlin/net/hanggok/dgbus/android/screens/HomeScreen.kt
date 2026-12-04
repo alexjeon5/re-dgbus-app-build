@@ -185,7 +185,7 @@ internal fun busRowText(v: VehicleUi): String =
 
 /** Text for the status chip, or null when the data is fine. */
 internal fun homeStatusText(zoom: Boolean, mode: LiveMode, message: String): String? = when {
-    zoom -> "지도를 확대하세요"
+    zoom -> "주변 버스는 지도 확대 후 표시"
     mode == LiveMode.Error -> message.ifBlank { "버스 정보를 불러오지 못했어요" }
     mode == LiveMode.Starting -> message.takeIf { it.isNotBlank() }
     else -> null

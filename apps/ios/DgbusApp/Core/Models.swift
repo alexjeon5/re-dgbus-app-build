@@ -72,6 +72,7 @@ struct HomeUiState: Equatable {
     var nearbyArrivals: [Arrival] = []
     var favoriteArrivals: [String: [Arrival]] = [:]   // favorite id -> arrivals
     var loading = false
+    var zoomed = false
 }
 
 struct Branch: Identifiable, Equatable {
