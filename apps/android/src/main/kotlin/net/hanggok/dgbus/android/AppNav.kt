@@ -13,8 +13,16 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -37,7 +45,13 @@ import net.hanggok.dgbus.auth.AuthState
 import net.hanggok.dgbus.ConnectionState
 import net.hanggok.dgbus.Dgbus
 import net.hanggok.dgbus.store.FavoritesStore
+import net.hanggok.dgbus.android.nav.DeepLinkInbox
 import net.hanggok.dgbus.android.nav.Dest
+import net.hanggok.dgbus.android.nav.LocalDgbus
+import net.hanggok.dgbus.android.nav.oneShotLocation
+import net.hanggok.dgbus.android.ui.LocalNoticeActions
+import net.hanggok.dgbus.android.ui.NoticeActions
+import net.hanggok.dgbus.android.ui.NoticeHost
 import net.hanggok.dgbus.android.nav.NavViewModel
 import net.hanggok.dgbus.android.nav.Pane
 import net.hanggok.dgbus.android.ui.Dg
@@ -50,7 +64,9 @@ fun AppRoot(dgbus: Dgbus) {
     val connection by dgbus.connection.collectAsStateWithLifecycle()
     val authState by dgbus.auth.state.collectAsStateWithLifecycle()
     val colors = Dg.colors
+    val noticeActions = remember { NoticeActions() }
 
+    CompositionLocalProvider(LocalDgbus provides dgbus, LocalNoticeActions provides noticeActions) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -84,6 +100,7 @@ fun AppRoot(dgbus: Dgbus) {
             ReconnectBanner(onRetry = { dgbus.retryNow() })
         }
     }
+    }
 }
 
 @Composable
@@ -91,49 +108,90 @@ private fun MainAppShell(dgbus: Dgbus) {
     val factory = remember(dgbus) { NavViewModel.factory(dgbus) }
     val vm: NavViewModel = viewModel(factory = factory)
     val navState by vm.nav.collectAsStateWithLifecycle()
+    val noticeActions = LocalNoticeActions.current
+    val context = LocalContext.current
 
     BackHandler(enabled = !navState.isHome) {
         vm.pop()
     }
 
+    val scene = remember { MapScene() }
+    val density = LocalDensity.current
+
+    // dgbus://route/<id|no> and dgbus://stop/<bsId>: open once, whether the app was cold-started or already running.
+    val pendingLink by DeepLinkInbox.pending.collectAsStateWithLifecycle()
+    LaunchedEffect(pendingLink) {
+        pendingLink?.let { link ->
+            vm.openDeepLink(link)
+            DeepLinkInbox.consume(link)
+        }
+    }
+
+    // First launch: centre the map on the GPS fix, else the IP lookup, unless a screen already moved the camera.
+    val startPos by vm.startPos.collectAsStateWithLifecycle()
+    LaunchedEffect(vm) {
+        val gps = oneShotLocation(context)
+        vm.resolveStartPosition(gps?.first, gps?.second)
+    }
+    LaunchedEffect(startPos) {
+        val p = startPos ?: return@LaunchedEffect
+        if (scene.recenterRequest == 0 && vm.mapFocus.value == null) scene.focus(p.lat, p.lng)
+    }
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val panes = navState.panes(maxWidth.value)
-        if (panes.size == 2) {
-            val isHomeLeft = panes[0] is Pane.Home
-            TwoPaneSplit(
-                leftWeight = if (isHomeLeft) 0.4f else 0.5f,
-                rightWeight = if (isHomeLeft) 0.6f else 0.5f,
-                leftPane = {
-                    PaneContent(
-                        pane = panes[0],
-                        dgbus = dgbus,
-                        vm = vm,
-                        isTwoPane = true,
-                    )
-                },
-                rightPane = {
-                    PaneContent(
-                        pane = panes[1],
-                        dgbus = dgbus,
-                        vm = vm,
-                        isTwoPane = true,
-                    )
-                },
-            )
-        } else {
-            Crossfade(
-                targetState = panes[0],
-                label = "singlePane",
-                modifier = Modifier.fillMaxSize(),
-            ) { pane ->
-                PaneContent(
-                    pane = pane,
-                    dgbus = dgbus,
-                    vm = vm,
-                    isTwoPane = false,
-                )
+        val twoPane = panes.size == 2
+        val widths = twoPaneWidths(secondPaneEmpty = panes.getOrNull(1) is Pane.Empty)
+        val coveredDp = if (twoPane) widths.coveredDp else 0.dp
+        val coveredPx = with(density) { coveredDp.roundToPx() }
+        SideEffect { scene.panelLeftPx = coveredPx }
+
+        CompositionLocalProvider(LocalMapScene provides scene) {
+            SharedMap(scene, catalog = dgbus.stopCatalog())
+            if (twoPane) {
+                CompositionLocalProvider(LocalPanelMode provides true) {
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        Box(
+                            modifier = Modifier
+                                .width(widths.first)
+                                .fillMaxHeight()
+                                .background(Dg.colors.bg),
+                        ) {
+                            PaneContent(pane = panes[0], dgbus = dgbus, vm = vm, isTwoPane = true)
+                        }
+                        Box(modifier = Modifier.fillMaxHeight().width(1.dp).background(Dg.colors.line))
+                        if (panes[1] !is Pane.Empty) {
+                            Box(
+                                modifier = Modifier
+                                    .width(widths.second)
+                                    .fillMaxHeight()
+                                    .background(Dg.colors.bg),
+                            ) {
+                                PaneContent(pane = panes[1], dgbus = dgbus, vm = vm, isTwoPane = true)
+                            }
+                            Box(modifier = Modifier.fillMaxHeight().width(1.dp).background(Dg.colors.line))
+                        }
+                    }
+                }
+            } else {
+                Crossfade(
+                    targetState = panes[0],
+                    label = "singlePane",
+                    modifier = Modifier.fillMaxSize(),
+                ) { pane ->
+                    PaneContent(pane = pane, dgbus = dgbus, vm = vm, isTwoPane = false)
+                }
             }
         }
+
+        NoticeHost(
+            notices = dgbus.notices(),
+            leftInsetDp = coveredDp,
+            onAction = { key, action ->
+                // A screen owning the state behind the notice answers; otherwise the notice is just dismissed.
+                if (!noticeActions.dispatch(key, action)) dgbus.notices().clear(key)
+            },
+        )
     }
 }
 
@@ -302,8 +360,9 @@ private fun ReconnectBanner(onRetry: () -> Unit) {
     ) {
         Row(
             modifier = Modifier
+                .heightIn(min = DgTokens.Size.touch)
                 .clickable(role = Role.Button, onClick = onRetry)
-                .padding(horizontal = 14.dp, vertical = 7.dp),
+                .padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {

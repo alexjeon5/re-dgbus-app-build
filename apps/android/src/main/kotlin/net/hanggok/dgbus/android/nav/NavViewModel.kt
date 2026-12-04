@@ -4,14 +4,19 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.createSavedStateHandle
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.CreationExtras
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import net.hanggok.dgbus.Dgbus
 import net.hanggok.dgbus.store.HomeStore
 import net.hanggok.dgbus.store.RouteStore
+import net.hanggok.dgbus.store.SearchAction
 import net.hanggok.dgbus.store.SearchStore
+import net.hanggok.dgbus.store.StartPosition
 import net.hanggok.dgbus.store.StopStore
 
 class NavViewModel(
@@ -27,6 +32,12 @@ class NavViewModel(
     private var mapFocusSeq = 0
     private val _mapFocus = MutableStateFlow<MapFocus?>(null)
     val mapFocus: StateFlow<MapFocus?> = _mapFocus.asStateFlow()
+
+    private var startRequested = false
+    private val _startPos = MutableStateFlow<StartPosition?>(null)
+
+    /** Where the map starts on first launch: GPS if given, else the IP lookup (A12). Null until resolved or when unknown. */
+    val startPos: StateFlow<StartPosition?> = _startPos.asStateFlow()
 
     private val homeRegistry = StoreRegistry<HomeStore>(
         start = { it.start() },
@@ -62,6 +73,54 @@ class NavViewModel(
         if (next == current) return false
         updateNav(next)
         return true
+    }
+
+    /** Resolves [startPos] once per process; [gpsLat]/[gpsLng] are null when no GPS fix is available. */
+    fun resolveStartPosition(gpsLat: Double?, gpsLng: Double?) {
+        if (startRequested) return
+        startRequested = true
+        viewModelScope.launch {
+            try {
+                _startPos.value = dgbus.startPosition(gpsLat, gpsLng)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // No start position: the map keeps its default centre.
+            }
+        }
+    }
+
+    /** Opens what a `dgbus://route|stop` link points at. A route number is resolved to its route id first. */
+    fun openDeepLink(link: DeepLink) {
+        when (link) {
+            is DeepLink.Stop -> push(Dest.Stop(link.bsId))
+            is DeepLink.Route -> {
+                if (looksLikeRouteId(link.token)) {
+                    push(Dest.Route(link.token))
+                    return
+                }
+                viewModelScope.launch {
+                    val resolved = resolveRouteNumber(link.token)
+                    push(resolved ?: Dest.Route(link.token, link.token))
+                }
+            }
+        }
+    }
+
+    private suspend fun resolveRouteNumber(number: String): Dest.Route? {
+        val search = dgbus.searchStore()
+        return try {
+            when (val action = search.submitNow(number)) {
+                is SearchAction.OpenRoute -> action.branches.firstOrNull()?.let { Dest.Route(it.id, it.title) }
+                else -> null
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        } finally {
+            search.close()
+        }
     }
 
     fun focusMap(lat: Double, lng: Double) {

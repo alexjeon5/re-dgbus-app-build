@@ -16,6 +16,8 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import net.hanggok.dgbus.auth.AuthState
+import net.hanggok.dgbus.android.nav.DeepLinkInbox
+import net.hanggok.dgbus.android.nav.parseDeepLink
 import net.hanggok.dgbus.android.ui.DgTheme
 import net.hanggok.dgbus.android.ui.isDarkTheme
 
@@ -51,6 +53,7 @@ class MainActivity : ComponentActivity() {
             },
         )
         handleAuthIntent(intent, fromRecreation = savedInstanceState != null)
+        handleDeepLinkIntent(intent, fromRecreation = savedInstanceState != null)
 
         setContent {
             val pref by dgbus.settings.theme.collectAsState()
@@ -76,6 +79,15 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleAuthIntent(intent, fromRecreation = false)
+        handleDeepLinkIntent(intent, fromRecreation = false)
+    }
+
+    /** `dgbus://route/<id or no>` and `dgbus://stop/<bsId>` (DL1): hand over to the shell once, never on recreation. */
+    private fun handleDeepLinkIntent(intent: Intent?, fromRecreation: Boolean) {
+        val data = intent?.data ?: return
+        val link = parseDeepLink(data.toString()) ?: return
+        setIntent(Intent(intent).apply { setData(null) })
+        if (!fromRecreation) DeepLinkInbox.offer(link)
     }
 
     private fun handleAuthIntent(intent: Intent?, fromRecreation: Boolean) {

@@ -1,118 +1,78 @@
 import SwiftUI
 
+/// Home panel (mockup Main/PadHome): search pill, 즐겨찾기 | 내 주변 segments, favourite stop cards or the
+/// nearby stops and buses around the map.
 struct HomePanel: View {
     @ObservedObject var home: Store<HomeUiState>
-    @EnvironmentObject private var router: Router
     @ObservedObject var favorites: Store<[Favorite]>
+    @EnvironmentObject private var env: AppEnvironment
+    @EnvironmentObject private var router: Router
+    @EnvironmentObject private var layers: Store<MapLayersUi>
+    @State private var tab: Tab?
+
+    enum Tab: Hashable { case favorites, around }
+
+    init(home: Store<HomeUiState>, favorites: Store<[Favorite]>) {
+        self._home = ObservedObject(wrappedValue: home)
+        self._favorites = ObservedObject(wrappedValue: favorites)
+    }
+
+    private var current: Tab {
+        if let tab { return tab }
+        return favorites.state.isEmpty ? .around : .favorites
+    }
 
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                Capsule().fill(Tokens.line).frame(width: 40, height: 4)
-                    .frame(maxWidth: .infinity).padding(.vertical, 8)
+        VStack(spacing: 0) {
+            searchPill.padding(.horizontal, 14)
+            SegmentBar(
+                items: [
+                    .init(id: Tab.favorites, title: "즐겨찾기"),
+                    .init(id: Tab.around, title: "내 주변"),
+                ],
+                selection: current
+            ) { tab = $0 }
+                .padding(.horizontal, 14)
+                .padding(.top, 10)
 
-                ForEach(favorites.state) { fav in
-                    switch fav.kind {
-                    case .stop:
-                        stopFavoriteHeader(fav)
-                        ForEach(home.state.favoriteArrivals[fav.id] ?? []) { a in
-                            ArrivalRow(arrival: a).padding(.horizontal, 16)
-                                .onTapGesture { router.push(.route(a.routeId, routeNo: a.routeNo)) }
-                        }
-                    case .route:
-                        routeFavoriteRow(fav)
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if current == .favorites {
+                        HomeFavoritesView(
+                            home: home,
+                            favorites: favorites,
+                            favSort: env.backend.favSort,
+                            recents: env.backend.recents
+                        )
+                    } else {
+                        HomeAroundView(
+                            home: home,
+                            recents: env.backend.recents,
+                            layers: layers
+                        )
                     }
                 }
-
-                if !favorites.state.isEmpty && !home.state.nearbyStops.isEmpty {
-                    Divider().padding(.horizontal, 16)
-                }
-
-                ForEach(home.state.nearbyStops) { stop in
-                    Button {
-                        if let lat = stop.lat, let lng = stop.lng {
-                            router.focusMap(lat: lat, lng: lng)
-                        }
-                        router.push(.stop(stop.id))
-                    } label: {
-                        HStack(spacing: 8) {
-                            Circle().fill(Tokens.region(stop.region)).frame(width: 10, height: 10)
-                            Text(stop.name)
-                                .font(.system(size: 15, weight: .semibold))
-                                .lineLimit(1)
-                            Spacer()
-                            Text(stop.distanceText)
-                                .font(.system(size: 13))
-                                .foregroundStyle(Tokens.muted)
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(Tokens.muted)
-                        }
-                        .padding(.horizontal, 16)
-                        .frame(minHeight: Tokens.touch)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                if home.state.zoomed {
-                    Text("주변 버스는 지도 확대 후 표시")
-                        .font(.system(size: 13)).foregroundStyle(Tokens.muted)
-                        .frame(maxWidth: .infinity).padding(.vertical, 16)
-                }
-
-                if (!favorites.state.isEmpty || !home.state.nearbyStops.isEmpty) && !home.state.nearbyArrivals.isEmpty {
-                    Divider().padding(.horizontal, 16)
-                }
-
-                ForEach(home.state.nearbyArrivals) { a in
-                    ArrivalRow(arrival: a).padding(.horizontal, 16)
-                        .onTapGesture { router.push(.route(a.routeId, routeNo: a.routeNo)) }
-                }
+                .padding(.horizontal, 14)
+                .padding(.bottom, 16)
             }
         }
         .foregroundStyle(Tokens.fg)
     }
 
-    private func stopFavoriteHeader(_ fav: Favorite) -> some View {
-        let bsId = fav.id.hasPrefix("stop-") ? String(fav.id.dropFirst("stop-".count)) : fav.id
-        return Button { router.push(.stop(bsId)) } label: {
+    private var searchPill: some View {
+        Button { router.showSearch = true } label: {
             HStack(spacing: 8) {
-                Circle().fill(Tokens.region(fav.region)).frame(width: 10, height: 10)
-                Text(fav.name)
-                    .font(.system(size: 15, weight: .semibold))
-                    .lineLimit(1)
+                DgIconView(icon: .search, size: 18)
+                Text("노선 번호 · 정류장").font(.system(size: 16))
                 Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Tokens.muted)
             }
-            .padding(.horizontal, 16)
-            .frame(minHeight: Tokens.touch)
-            .contentShape(Rectangle())
+            .foregroundStyle(Tokens.muted)
+            .padding(.horizontal, 14)
+            .frame(height: Tokens.touch)
+            .background(Tokens.bg2, in: Capsule())
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-    }
-
-    private func routeFavoriteRow(_ fav: Favorite) -> some View {
-        let routeId = fav.id.hasPrefix("route-") ? String(fav.id.dropFirst("route-".count)) : fav.id
-        return Button { router.push(.route(routeId, routeNo: fav.routeNo)) } label: {
-            HStack(spacing: 12) {
-                RouteSign(no: fav.routeNo ?? fav.name, region: fav.region)
-                if fav.routeNo != nil, fav.name != fav.routeNo {
-                    Text(fav.name)
-                        .font(.system(size: 15, weight: .semibold))
-                        .lineLimit(1)
-                }
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Tokens.muted)
-            }
-            .padding(.horizontal, 16)
-            .frame(minHeight: Tokens.touch)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
+        .accessibilityLabel("노선 또는 정류장 검색")
     }
 }

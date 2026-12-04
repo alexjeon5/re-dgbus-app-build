@@ -13,6 +13,7 @@ import kotlinx.coroutines.launch
 import net.hanggok.dgbus.Dgbus
 import net.hanggok.dgbus.DgbusConfig
 import net.hanggok.dgbus.platform.PlatformDeps
+import net.hanggok.dgbus.android.nav.RideNotifier
 import net.hanggok.dgbus.android.widget.FavoriteArrivalWidget
 import net.hanggok.dgbus.android.widget.WidgetUpdater
 
@@ -28,6 +29,7 @@ class DgbusApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        RideNotifier.ensureChannel(this)
         WidgetUpdater.schedule(this)
         appScope.launch {
             dgbus.favorites.items

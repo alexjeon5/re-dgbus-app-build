@@ -1,213 +1,172 @@
 package net.hanggok.dgbus.android
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Text
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import net.hanggok.dgbus.Region
-import net.hanggok.dgbus.store.Favorite
-import net.hanggok.dgbus.store.FavoriteKind
+import net.hanggok.dgbus.android.nav.LocalDgbus
+import net.hanggok.dgbus.android.screens.stop.ArrivalRowView
+import net.hanggok.dgbus.android.screens.stop.CurrentRouteBlock
+import net.hanggok.dgbus.android.screens.stop.StopFoot
+import net.hanggok.dgbus.android.screens.stop.StopHeader
+import net.hanggok.dgbus.android.screens.stop.StopItem
+import net.hanggok.dgbus.android.screens.stop.StopListHead
+import net.hanggok.dgbus.android.screens.stop.StopNote
+import net.hanggok.dgbus.android.screens.stop.crumbLabel
+import net.hanggok.dgbus.android.screens.stop.isStopFavorite
+import net.hanggok.dgbus.android.screens.stop.starStopsOf
+import net.hanggok.dgbus.android.screens.stop.stopItems
+import net.hanggok.dgbus.android.screens.stop.stopNumberLine
+import net.hanggok.dgbus.android.ui.ScreenFrame
 import net.hanggok.dgbus.store.FavoritesStore
 import net.hanggok.dgbus.store.StopStore
 import net.hanggok.dgbus.store.StopUiState
-import net.hanggok.dgbus.android.ui.ArrivalLine
-import net.hanggok.dgbus.android.ui.Dg
-import net.hanggok.dgbus.android.ui.DgIcons
-import net.hanggok.dgbus.android.ui.DgTokens
-import net.hanggok.dgbus.android.ui.EmptyHint
-import net.hanggok.dgbus.android.ui.FavoriteIds
-import net.hanggok.dgbus.android.ui.GlassPanel
-import net.hanggok.dgbus.android.ui.IconButtonGlass
 
+/** Position of the stop with its map label; null until the lookup found both coordinates (kept for HomeLogicTest). */
 internal fun stopMapPoint(state: StopUiState): Pair<LatLngD, MapStop>? {
     val lat = state.lat ?: return null
     val lng = state.lng ?: return null
     val label = state.name?.takeIf { it.isNotBlank() } ?: state.bsId
-    return LatLngD(lat, lng) to MapStop(
-        bsId = state.bsId,
-        name = label,
-        lat = lat,
-        lng = lng,
-    )
+    return LatLngD(lat, lng) to MapStop(bsId = state.bsId, name = label, lat = lat, lng = lng)
 }
 
+/**
+ * Stop screen: header (crumb, name, refresh, star, opposite stop), the current-route block when the
+ * stop was opened from a route, then the arrival rows grouped by route number.
+ *
+ * [onOpenStop] opens another stop (the opposite one); without it the map just moves there.
+ * [previousLabel] names the screen behind this one ("홈", "내 주변", "검색"); when null the route
+ * number of the current-route block stands in.
+ */
 @Composable
 fun StopScreen(
     store: StopStore,
     favorites: FavoritesStore,
     onOpenRoute: (routeId: String, routeNo: String?) -> Unit,
     onBack: (() -> Unit)? = null,
+    onOpenStop: ((bsId: String) -> Unit)? = null,
+    previousLabel: String? = null,
 ) {
     val state by store.state.collectAsStateWithLifecycle()
     val favItems by favorites.items.collectAsStateWithLifecycle()
-    val colors = Dg.colors
+    val settings = LocalDgbus.current.settings
+    val layers by settings.layers.collectAsStateWithLifecycle()
 
-    val favId = remember(state.bsId) { FavoriteIds.stop(state.bsId) }
-    val isFavorited = remember(favItems, favId) { favItems.any { it.id == favId } }
     val title = state.name?.takeIf { it.isNotBlank() } ?: state.bsId
-
+    val isFavorite = remember(favItems, state.bsId) { isStopFavorite(favItems, state.bsId) }
+    val items = remember(state, layers.showLiveTime) { stopItems(state, layers.showLiveTime) }
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.bg)
-            .statusBarsPadding(),
+    val scene = LocalMapScene.current
+    val panelMode = LocalPanelMode.current
+    var sheetPx by remember { mutableIntStateOf(0) }
+    val stars = remember(favItems) { starStopsOf(favItems) }
+    LaunchedEffect(state.bsId, layers, stars, sheetPx, panelMode) {
+        scene.stop = SceneLayer(
+            selectedBsId = state.bsId,
+            starStops = stars,
+            showCatalog = true,
+            routeOpen = false,
+            layers = layers,
+            insets = if (panelMode) MapInsetsPx.Zero else MapInsetsPx(bottom = sheetPx),
+        )
+    }
+    val sheetReady = panelMode || sheetPx > 0
+    LaunchedEffect(state.lat, state.lng, sheetReady) {
+        val lat = state.lat
+        val lng = state.lng
+        if (lat != null && lng != null && sheetReady) scene.focus(lat, lng)
+    }
+    DisposableEffect(scene) { onDispose { scene.stop = null } }
+
+    val openOpposite: () -> Unit = {
+        state.opposite?.let { opp ->
+            if (onOpenStop != null) onOpenStop(opp.bsId) else scene.focus(opp.lat, opp.lng)
+        }
+    }
+    val listState = rememberLazyListState()
+
+    ScreenFrame(
+        snapFractions = listOf(0.30f, 0.50f, 0.72f, 0.88f),
+        initialIndex = 2,
+        minPeekDp = 180,
+        onSettledHeight = { sheetPx = it },
+        header = {
+            StopHeader(
+                title = title,
+                crumb = crumbLabel(previousLabel, state.currentBlock),
+                numberLine = stopNumberLine(state.wincId, layers.showStopNo),
+                opposite = state.opposite,
+                favorite = isFavorite,
+                refreshing = state.refreshing,
+                onBack = onBack,
+                onRefresh = store::refresh,
+                onToggleFavorite = {
+                    if (state.bsId.isNotBlank()) favorites.toggleStop(state.bsId, title, state.lat, state.lng)
+                },
+                onOpposite = openOpposite,
+            )
+        },
     ) {
-        GlassPanel(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            shape = RoundedCornerShape(DgTokens.Radius.panel),
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(bottom = navBottom + 16.dp),
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                if (onBack != null) {
-                    IconButtonGlass(
-                        icon = DgIcons.Back,
+            items(items = items, key = { it.key }) { item ->
+                when (item) {
+                    is StopItem.Note -> StopNote(item.text, item.loading)
+                    is StopItem.Block -> CurrentRouteBlock(
+                        block = item.block,
+                        showVno = layers.showVno,
                         onClick = onBack,
-                        contentDescription = "뒤로",
                     )
-                }
-                Text(
-                    text = title,
-                    modifier = Modifier.weight(1f),
-                    color = colors.fg,
-                    fontSize = 18.sp,
-                    fontWeight = DgTokens.Type.strongWeight,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                IconButtonGlass(
-                    icon = if (isFavorited) DgIcons.StarFilled else DgIcons.Star,
-                    onClick = {
-                        if (isFavorited) {
-                            favorites.remove(favId)
-                        } else if (state.bsId.isNotBlank()) {
-                            favorites.add(
-                                Favorite(
-                                    id = favId,
-                                    kind = FavoriteKind.Stop,
-                                    title = title,
-                                    region = Region.Unknown,
-                                ),
-                            )
-                        }
-                    },
-                    contentDescription = if (isFavorited) "즐겨찾기 해제" else "즐겨찾기",
-                    tint = if (isFavorited) colors.warn else colors.fg,
-                )
-            }
-        }
-
-        val stopPoint = remember(state.bsId, state.name, state.lat, state.lng) { stopMapPoint(state) }
-        if (stopPoint != null) {
-            val (center, marker) = stopPoint
-            val mapShape = RoundedCornerShape(DgTokens.Radius.block)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 4.dp)
-                    .height(160.dp)
-                    .clip(mapShape)
-                    .border(0.5.dp, colors.line, mapShape),
-            ) {
-                NaverMapView(
-                    modifier = Modifier.fillMaxSize(),
-                    center = center,
-                    stops = listOf(marker),
-                    selectedBsId = state.bsId,
-                    minimal = true,
-                )
-            }
-        }
-
-        when {
-            !state.loaded && state.arrivals.isEmpty() && state.arrivalError == null -> {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CircularProgressIndicator(
-                        color = colors.accent,
-                        strokeWidth = 2.5.dp,
-                        modifier = Modifier.size(28.dp),
-                    )
-                }
-            }
-            state.arrivals.isEmpty() -> {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    EmptyHint(state.arrivalError ?: "도착 예정 버스 없음")
-                }
-            }
-            else -> {
-                LazyColumn(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    contentPadding = PaddingValues(
-                        start = 12.dp,
-                        end = 12.dp,
-                        top = 4.dp,
-                        bottom = navBottom + 16.dp,
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    itemsIndexed(
-                        items = state.arrivals,
-                        key = { idx, row -> "${row.routeId}_${row.direction.orEmpty()}_$idx" },
-                    ) { _, row ->
-                        GlassPanel(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(DgTokens.Radius.block),
-                        ) {
-                            ArrivalLine(
-                                row = row,
-                                onClick = row.routeId?.let { id ->
-                                    { onOpenRoute(id, row.routeLabel.takeIf { it.isNotBlank() }) }
-                                },
-                            )
-                        }
+                    is StopItem.ListHead -> StopListHead(item.label, showNext = layers.showNextBus)
+                    is StopItem.Group -> {
+                        val g = item.group
+                        val toggle = item.open != null
+                        ArrivalRowView(
+                            row = g.head,
+                            sign = g,
+                            open = item.open,
+                            soon = item.soon,
+                            child = false,
+                            showNext = layers.showNextBus,
+                            showVno = layers.showVno,
+                            onClick = when {
+                                toggle -> { { store.toggleGroup(g.routeNo) } }
+                                g.head.routeId != null -> { { onOpenRoute(g.head.routeId!!, g.routeNo) } }
+                                else -> null
+                            },
+                            onSignClick = if (toggle) g.head.routeId?.let { id -> { onOpenRoute(id, g.routeNo) } } else null,
+                        )
                     }
+                    is StopItem.Child -> ArrivalRowView(
+                        row = item.row,
+                        sign = null,
+                        open = null,
+                        soon = false,
+                        child = true,
+                        showNext = layers.showNextBus,
+                        showVno = layers.showVno,
+                        onClick = item.row.routeId?.let { id -> { onOpenRoute(id, item.group.routeNo) } },
+                        onSignClick = null,
+                    )
+                    is StopItem.Foot -> StopFoot(item.lines)
                 }
             }
         }

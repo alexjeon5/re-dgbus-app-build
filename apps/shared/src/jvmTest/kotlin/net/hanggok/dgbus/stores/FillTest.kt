@@ -78,7 +78,7 @@ class FillTest {
         val near = nearestStops(catalog, 35.8700, 128.6014)
         assertEquals(listOf("a", "b"), near.map { it.bsId })
         assertTrue(near[0].distM in 55..65, "got ${near[0].distM}")
-        assertEquals("${near[0].distM}m", near[0].distText)
+        assertEquals(net.hanggok.dgbus.store.Fmt.fmtDist(near[0].distM.toDouble()), near[0].distText)
     }
 
     @Test

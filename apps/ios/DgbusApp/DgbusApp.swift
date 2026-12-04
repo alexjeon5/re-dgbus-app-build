@@ -12,8 +12,10 @@ struct DgbusApp: App {
                 .environmentObject(env)
                 .environmentObject(env.router)
                 .environmentObject(env.backend.theme)
+                .environmentObject(env.backend.layers)
                 .environmentObject(env.backend.favorites)
                 .environmentObject(env.backend.auth)
+                .environmentObject(env.backend.notices)
                 .preferredColorScheme(env.scheme)
                 .onOpenURL { env.router.open(url: $0) }
                 .onChange(of: scenePhase) { _, next in

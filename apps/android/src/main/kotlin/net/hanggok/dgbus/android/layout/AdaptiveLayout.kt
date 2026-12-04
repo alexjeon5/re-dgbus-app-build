@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import net.hanggok.dgbus.android.nav.TWO_PANE_MIN_WIDTH_DP
 import net.hanggok.dgbus.android.ui.Dg
@@ -16,6 +17,16 @@ import net.hanggok.dgbus.android.ui.Dg
  * Tablet two-pane threshold per apps/design/tokens.json (layout.twoPaneMinWidth = 1000).
  */
 fun isTwoPane(widthDp: Float): Boolean = widthDp >= TWO_PANE_MIN_WIDTH_DP
+
+/** Widths of the two side panels of the tablet layout (the map keeps the rest). */
+internal data class TwoPaneWidths(val first: Dp, val second: Dp, val coveredDp: Dp)
+
+/** First panel is wider while it stands alone (home with the empty hint beside it). */
+internal fun twoPaneWidths(secondPaneEmpty: Boolean): TwoPaneWidths {
+    val first = if (secondPaneEmpty) 400.dp else 340.dp
+    val second = 380.dp
+    return TwoPaneWidths(first, second, if (secondPaneEmpty) first else first + second)
+}
 
 @Composable
 internal fun TwoPaneSplit(

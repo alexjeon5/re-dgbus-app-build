@@ -44,6 +44,7 @@ enum Tokens {
     static let phoneMax: CGFloat = 600
     static let twoPaneMinWidth: CGFloat = 1000
 
+    /// Colour of list route signs (Yeongcheon keeps the approved list colour).
     static func region(_ r: Region, express: Bool = false) -> Color {
         if express { return exp }
         switch r {

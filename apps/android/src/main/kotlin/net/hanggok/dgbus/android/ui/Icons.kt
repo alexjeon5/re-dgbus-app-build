@@ -44,29 +44,13 @@ object DgIcons {
         }
     }
 
+    /** Web settings icon (two sliders), `index.html` map button. */
     val Gear: ImageVector by lazy {
-        vector("Gear") {
-            stroke {
-                circle(12f, 12f, 3f)
-                moveTo(12f, 3f)
-                lineTo(12f, 5.2f)
-                moveTo(12f, 18.8f)
-                lineTo(12f, 21f)
-                moveTo(3f, 12f)
-                lineTo(5.2f, 12f)
-                moveTo(18.8f, 12f)
-                lineTo(21f, 12f)
-                moveTo(5.6f, 5.6f)
-                lineTo(7.2f, 7.2f)
-                moveTo(16.8f, 16.8f)
-                lineTo(18.4f, 18.4f)
-                moveTo(18.4f, 5.6f)
-                lineTo(16.8f, 7.2f)
-                moveTo(7.2f, 16.8f)
-                lineTo(5.6f, 18.4f)
-                circle(12f, 12f, 6.8f)
-            }
-        }
+        svg(
+            "Gear",
+            "M4 7h10M18 7h2M4 17h4M12 17h8" +
+                "M14 7a2 2 0 1 0 4 0a2 2 0 1 0 -4 0M8 17a2 2 0 1 0 4 0a2 2 0 1 0 -4 0",
+        )
     }
 
     val Locate: ImageVector by lazy {
@@ -143,6 +127,59 @@ object DgIcons {
             }
         }
     }
+
+    val Refresh: ImageVector by lazy {
+        vector("Refresh") {
+            stroke {
+                moveTo(20f, 7f); lineTo(20f, 12f); lineTo(15f, 12f)
+                moveTo(4f, 17f); lineTo(4f, 12f); lineTo(9f, 12f)
+                moveTo(6.1f, 6.1f)
+                arcTo(8f, 8f, 0f, isMoreThanHalf = false, isPositiveArc = true, 20f, 12f)
+                moveTo(4f, 12f)
+                arcTo(8f, 8f, 0f, isMoreThanHalf = false, isPositiveArc = false, 17.9f, 17.9f)
+            }
+        }
+    }
+
+    val ArrowUp: ImageVector by lazy {
+        vector("ArrowUp") {
+            stroke {
+                moveTo(12f, 19f); lineTo(12f, 5f)
+                moveTo(6f, 11f); lineTo(12f, 5f); lineTo(18f, 11f)
+            }
+        }
+    }
+
+    val ArrowDown: ImageVector by lazy {
+        vector("ArrowDown") {
+            stroke {
+                moveTo(12f, 5f); lineTo(12f, 19f)
+                moveTo(6f, 13f); lineTo(12f, 19f); lineTo(18f, 13f)
+            }
+        }
+    }
+
+    val Edit: ImageVector by lazy { svg("Edit", "M4 20l4-1 11-11a2.1 2.1 0 0 0-3-3L5 16l-1 4zM14 7l3 3") }
+
+    val Trash: ImageVector by lazy { svg("Trash", "M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12M10 11v5M14 11v5") }
+
+    val Check: ImageVector by lazy { svg("Check", "M5 12.5l4.5 4.5L19 7.5") }
+
+    /** Opposite direction / opposite stop. */
+    val Swap: ImageVector by lazy { svg("Swap", "M7 7h13M16 3l4 4-4 4M17 17H4M8 13l-4 4 4 4") }
+
+    val Bell: ImageVector by lazy { svg("Bell", "M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15zM10 21h4") }
+
+    private fun svg(name: String, pathData: String): ImageVector =
+        vector(name) {
+            addPath(
+                pathData = androidx.compose.ui.graphics.vector.PathParser().parsePathString(pathData).toNodes(),
+                stroke = Ink,
+                strokeLineWidth = 1.8f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            )
+        }
 
     private fun vector(name: String, block: ImageVector.Builder.() -> Unit): ImageVector =
         ImageVector.Builder(

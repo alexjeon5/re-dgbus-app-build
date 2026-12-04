@@ -45,7 +45,7 @@ class SearchStoreTest {
         advanceTimeBy(100)
         store.query("401")
         assertTrue(store.state.value.searching)
-        advanceTimeBy(299)
+        advanceTimeBy(149)
         runCurrent()
         assertTrue(a.requests.isEmpty())
         advanceTimeBy(2)

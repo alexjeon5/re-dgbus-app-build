@@ -1,15 +1,13 @@
 package net.hanggok.dgbus.android
 
-import android.graphics.Bitmap
-import android.graphics.Canvas as AndroidCanvas
-import android.graphics.Paint
 import android.graphics.PointF
+import android.os.SystemClock
+import android.provider.Settings
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -37,8 +36,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -50,29 +50,35 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.naver.maps.geometry.LatLng
+import com.naver.maps.geometry.LatLngBounds
 import com.naver.maps.map.CameraAnimation
 import com.naver.maps.map.CameraPosition
 import com.naver.maps.map.CameraUpdate
 import com.naver.maps.map.MapView
 import com.naver.maps.map.NaverMap
 import com.naver.maps.map.NaverMapSdk
-import com.naver.maps.map.overlay.Marker
-import com.naver.maps.map.overlay.OverlayImage
-import com.naver.maps.map.overlay.PathOverlay
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withTimeoutOrNull
 import net.hanggok.dgbus.Region
 import net.hanggok.dgbus.android.ui.Dg
-import net.hanggok.dgbus.android.ui.DgColors
 import net.hanggok.dgbus.android.ui.RouteSign
 import net.hanggok.dgbus.android.ui.SectionHeader
 import net.hanggok.dgbus.android.ui.isDarkTheme
 import net.hanggok.dgbus.android.ui.regionColor
-import java.util.Locale
+import net.hanggok.dgbus.map.MapInsets
+import net.hanggok.dgbus.map.MapMath
+import net.hanggok.dgbus.store.CatalogStopUi
+import androidx.compose.runtime.withFrameNanos
+import kotlin.math.abs
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.roundToInt
 
 data class LatLngD(val lat: Double, val lng: Double)
 
-/** A vehicle with a known position. [stopLevel] = last passed stop, not a GPS fix: drawn hollow. */
+/** A vehicle with a known position, as the grid placeholder lists it (no live map). */
 data class MapBus(
     val id: String,
     val routeId: String?,
@@ -83,13 +89,49 @@ data class MapBus(
     val lng: Double,
     val plate: String?,
     val stopLevel: Boolean = false,
+    val lowFloor: Boolean? = null,
+    /** Server heading; the bearing of the last movement takes over once the bus moves. */
+    val heading: Double? = null,
+    val dir: String? = null,
+    /** GPS age 11-30 s: drawn at .45 opacity. */
+    val stale: Boolean = false,
 )
 
-data class MapStop(val bsId: String, val name: String, val lat: Double, val lng: Double)
+/** A stop as the grid placeholder lists it. */
+data class MapStop(
+    val bsId: String,
+    val name: String,
+    val lat: Double,
+    val lng: Double,
+    val index: Int = 0,
+    val end: Boolean = false,
+    val dimmed: Boolean = false,
+    val thin: Boolean = false,
+)
+
+/** Route line: [active] direction in the sign colour, the other one grey and thinner. */
+data class MapLine(val coords: List<Pair<Double, Double>>, val active: Boolean = true)
+
+/** Map content padding in px: the part of the map covered by a sheet or a side panel. */
+data class MapInsetsPx(val left: Int = 0, val top: Int = 0, val right: Int = 0, val bottom: Int = 0) {
+    companion object {
+        val Zero = MapInsetsPx()
+    }
+}
+
+/** Web `mapInsets` guard (shared [MapMath]): when less than 120 px stay on an axis, that axis' insets are dropped. */
+fun effectiveInsets(raw: MapInsetsPx, viewW: Int, viewH: Int): MapInsetsPx {
+    val e: MapInsets = MapMath.effectiveInsets(raw.toMapInsets(), viewW.toDouble(), viewH.toDouble())
+    return MapInsetsPx(e.left.roundToInt(), e.top.roundToInt(), e.right.roundToInt(), e.bottom.roundToInt())
+}
+
+const val NAVER_AUTH_FAILED_MESSAGE = "네이버 지도 인증 실패: NCP 콘솔의 Web 서비스 URL 등록을 확인하세요"
+const val NAVER_LOAD_FAILED_MESSAGE = "네이버 지도를 불러오지 못했어요"
 
 private val DefaultDaeguCenter = LatLngD(35.8714, 128.6014)
-private const val DefaultZoom = 14.5
-private const val MinimalZoom = 16.0
+private const val DefaultZoom = 13.0
+private const val FocusZoom = 15.0
+private const val FitPaddingDp = 40
 
 internal fun shouldForwardCameraIdle(firstIdleConsumed: Boolean, programmatic: Boolean): Boolean =
     firstIdleConsumed && !programmatic
@@ -99,35 +141,49 @@ private class CameraIdleGate {
     var programmaticMove: Boolean = false
 }
 
+/** Finger on the map: the follow pan waits (web: no pull while touching). */
+private class TouchState {
+    var down = false
+}
+
+private class FitState {
+    var lastRequest = 0
+    var pendingBounds: LatLngBounds? = null
+}
+
+/**
+ * The one shared map. The screens' [SceneLayer] decides what is drawn; this composable owns the SDK view, the
+ * camera (content padding from the covering sheet/panel, focus, route fit, follow) and the per-frame loop that
+ * moves the buses ([MapOverlays]).
+ */
 @Composable
 fun NaverMapView(
     modifier: Modifier = Modifier,
-    center: LatLngD? = null,
-    buses: List<MapBus> = emptyList(),
-    stops: List<MapStop> = emptyList(),
-    polyline: List<Pair<Double, Double>> = emptyList(),
-    selectedBsId: String? = null,
-    onCameraIdle: (lat: Double, lng: Double, radiusM: Double) -> Unit = { _, _, _ -> },
-    onStopTap: (String) -> Unit = {},
-    onBusTap: (MapBus) -> Unit = {},
-    recenterRequest: Int = 0,
-    minimal: Boolean = false,
+    scene: MapScene,
+    catalog: List<CatalogStopUi> = emptyList(),
 ) {
     val context = LocalContext.current
-    val colors = Dg.colors
     val isDark = isDarkTheme()
-    val density = LocalDensity.current
+    val density = LocalDensity.current.density
 
-    var usePlaceholder by remember { mutableStateOf(BuildConfig.NAVER_CLIENT_ID.isBlank()) }
+    val sceneLayer = scene.effective()
+    // The me dot is the home layer's even while a route or stop is open.
+    val layer = if (sceneLayer != null && sceneLayer.me == null && scene.home?.me != null) {
+        sceneLayer.copy(me = scene.home?.me, meAccM = sceneLayer.meAccM ?: scene.home?.meAccM)
+    } else sceneLayer
+    val rawInsets = sceneInsets(layer?.insets ?: MapInsetsPx.Zero, scene.panelLeftPx)
+
+    var mapProblem by remember { mutableStateOf(if (BuildConfig.NAVER_CLIENT_ID.isBlank()) NAVER_LOAD_FAILED_MESSAGE else null) }
+    val usePlaceholder = mapProblem != null
 
     if (!usePlaceholder) {
         DisposableEffect(context) {
             val sdk = runCatching { NaverMapSdk.getInstance(context) }.getOrNull()
             if (sdk == null) {
-                usePlaceholder = true
+                mapProblem = NAVER_LOAD_FAILED_MESSAGE
             } else {
                 sdk.onAuthFailedListener = NaverMapSdk.OnAuthFailedListener {
-                    usePlaceholder = true
+                    mapProblem = NAVER_AUTH_FAILED_MESSAGE
                 }
             }
             onDispose {
@@ -136,48 +192,67 @@ fun NaverMapView(
         }
     }
 
-    if (usePlaceholder) {
-        MapPlaceholder(
-            modifier = modifier,
-            buses = buses,
-            stops = stops,
-            selectedBsId = selectedBsId,
-            onStopTap = onStopTap,
-            onBusTap = onBusTap,
-            minimal = minimal,
-        )
-        return
-    }
+    val currentScene by rememberUpdatedState(scene)
+    val currentLayer by rememberUpdatedState(layer)
 
     val mapView = remember(context) {
-        runCatching { MapView(context) }.getOrNull()
+        if (usePlaceholder) null else runCatching { MapView(context) }.getOrNull()
     }
-    if (mapView == null) {
-        LaunchedEffect(Unit) { usePlaceholder = true }
+    if (usePlaceholder || mapView == null) {
+        if (!usePlaceholder) LaunchedEffect(Unit) { mapProblem = NAVER_LOAD_FAILED_MESSAGE }
         MapPlaceholder(
             modifier = modifier,
-            buses = buses,
-            stops = stops,
-            selectedBsId = selectedBsId,
-            onStopTap = onStopTap,
-            onBusTap = onBusTap,
-            minimal = minimal,
+            message = mapProblem ?: NAVER_LOAD_FAILED_MESSAGE,
+            buses = layer?.vehicles.orEmpty().mapNotNull { v ->
+                val lat = v.lat
+                val lng = v.lng
+                if (lat == null || lng == null) null
+                else MapBus(v.id, v.routeId, v.routeNo, v.region, v.express, lat, lng, v.plate)
+            },
+            stops = layer?.routeStops.orEmpty().mapIndexedNotNull { i, s ->
+                s.bsId?.let { MapStop(it, s.name, s.lat, s.lng, index = i) }
+            },
+            selectedBsId = layer?.selectedBsId,
+            onStopTap = { currentScene.effective()?.onStopTap?.invoke(it) },
+            onBusTap = { bus ->
+                currentLayer?.vehicles?.firstOrNull { it.id == bus.id }?.let { v ->
+                    currentScene.effective()?.onVehicleTap?.invoke(v)
+                }
+            },
         )
         return
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
-    val currentCenter by rememberUpdatedState(center)
-    val currentRecenterRequest by rememberUpdatedState(recenterRequest)
-    val currentOnCameraIdle by rememberUpdatedState(onCameraIdle)
-    val currentOnStopTap by rememberUpdatedState(onStopTap)
-    val currentOnBusTap by rememberUpdatedState(onBusTap)
+    val currentCenter by rememberUpdatedState(scene.center)
+    val currentRecenterRequest by rememberUpdatedState(scene.recenterRequest)
+    val currentRawInsets by rememberUpdatedState(rawInsets)
 
     var naverMap by remember(mapView) { mutableStateOf<NaverMap?>(null) }
     var lastAppliedCenter by remember(mapView) { mutableStateOf<LatLngD?>(null) }
     var lastRecenterRequest by remember(mapView) { mutableIntStateOf(0) }
+    var zoomInt by remember(mapView) { mutableIntStateOf(DefaultZoom.toInt()) }
+    var viewW by remember(mapView) { mutableIntStateOf(0) }
+    var viewH by remember(mapView) { mutableIntStateOf(0) }
+    var idleTick by remember(mapView) { mutableIntStateOf(0) }
+    var popover by remember(mapView) { mutableStateOf<ClusterPopoverState?>(null) }
     val idleGate = remember(mapView) { CameraIdleGate() }
-    val overlayState = remember(mapView) { MapOverlayState() }
+    val touch = remember(mapView) { TouchState() }
+    val fit = remember(mapView) { FitState() }
+    val wake = remember(mapView) { Channel<Unit>(Channel.CONFLATED) }
+    val reducedMotion = remember(context) {
+        runCatching { Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
+            .getOrDefault(false)
+    }
+    val overlays = remember(mapView, density) {
+        MapOverlays(density, reducedMotion).also {
+            it.callbacks = OverlayCallbacks(
+                onVehicleTap = { v -> currentScene.effective()?.onVehicleTap?.invoke(v) },
+                onStopTap = { id -> currentScene.effective()?.onStopTap?.invoke(id) },
+                onCluster = { list, x, y -> popover = ClusterPopoverState(list, x, y) },
+            )
+        }
+    }
 
     DisposableEffect(lifecycleOwner, mapView) {
         var created = false
@@ -187,7 +262,7 @@ fun NaverMapView(
 
         fun ensureCreated() {
             if (!created && !destroyed) {
-                runCatching { mapView.onCreate(null) }.onFailure { usePlaceholder = true }
+                runCatching { mapView.onCreate(null) }.onFailure { mapProblem = NAVER_LOAD_FAILED_MESSAGE }
                 created = true
             }
         }
@@ -209,6 +284,7 @@ fun NaverMapView(
                     if (!resumed && !destroyed) {
                         runCatching { mapView.onResume() }
                         resumed = true
+                        wake.trySend(Unit)
                     }
                 }
                 Lifecycle.Event.ON_PAUSE -> {
@@ -224,7 +300,7 @@ fun NaverMapView(
                     }
                 }
                 Lifecycle.Event.ON_DESTROY -> {
-                    overlayState.clear()
+                    overlays.clear()
                     if (!destroyed) {
                         runCatching { mapView.onDestroy() }
                         destroyed = true
@@ -240,8 +316,11 @@ fun NaverMapView(
             mapView.getMapAsync { map ->
                 if (destroyed) return@getMapAsync
                 val initial = currentCenter ?: DefaultDaeguCenter
-                val initialZoom = if (minimal) MinimalZoom else DefaultZoom
+                val initialZoom = if (currentCenter != null) FocusZoom else DefaultZoom
                 map.cameraPosition = CameraPosition(LatLng(initial.lat, initial.lng), initialZoom)
+                // The web keeps the bright map in dark mode too: markers use a fixed palette.
+                map.mapType = NaverMap.MapType.Basic
+                map.isNightModeEnabled = false
                 map.uiSettings.apply {
                     isCompassEnabled = false
                     isScaleBarEnabled = false
@@ -249,46 +328,51 @@ fun NaverMapView(
                     isLocationButtonEnabled = false
                     isIndoorLevelPickerEnabled = false
                     isTiltGesturesEnabled = false
-                    if (minimal) {
-                        isRotateGesturesEnabled = false
-                    }
                 }
-                if (!minimal) {
-                    map.addOnCameraChangeListener { reason, _ ->
-                        if (reason == CameraUpdate.REASON_GESTURE) {
-                            idleGate.programmaticMove = false
-                        }
-                    }
-                    map.addOnCameraIdleListener {
-                        val forward = shouldForwardCameraIdle(
-                            firstIdleConsumed = idleGate.firstIdleConsumed,
-                            programmatic = idleGate.programmaticMove,
-                        )
-                        idleGate.firstIdleConsumed = true
+                zoomInt = floor(map.cameraPosition.zoom).toInt()
+                overlays.viewBox = viewBoxOf(map)
+                map.addOnCameraChangeListener { reason, _ ->
+                    if (reason == CameraUpdate.REASON_GESTURE) {
                         idleGate.programmaticMove = false
-                        if (forward) {
-                            val target = map.cameraPosition.target
-                            val bounds = map.contentBounds
-                            val radiusM = if (bounds.isValid) {
-                                target.distanceTo(bounds.northEast).coerceIn(100.0, 50_000.0)
-                            } else {
-                                1000.0
-                            }
-                            currentOnCameraIdle(target.latitude, target.longitude, radiusM)
+                        currentScene.effective()?.onUserMove?.invoke()
+                    }
+                    val z = floor(map.cameraPosition.zoom).toInt()
+                    if (z != zoomInt) zoomInt = z
+                    overlays.viewBox = viewBoxOf(map)
+                    wake.trySend(Unit)
+                }
+                map.addOnCameraIdleListener {
+                    val forward = shouldForwardCameraIdle(
+                        firstIdleConsumed = idleGate.firstIdleConsumed,
+                        programmatic = idleGate.programmaticMove,
+                    )
+                    idleGate.firstIdleConsumed = true
+                    idleGate.programmaticMove = false
+                    if (forward) {
+                        emitVisibleArea(map, viewW, viewH, currentRawInsets) { lat, lng, r ->
+                            currentScene.effective()?.onCameraIdle?.invoke(lat, lng, r)
                         }
                     }
+                    fit.pendingBounds?.let { b ->
+                        fit.pendingBounds = null
+                        if (extraFitStepWanted(map, b, viewW, viewH, currentRawInsets, density)) {
+                            idleGate.programmaticMove = true
+                            map.moveCamera(CameraUpdate.zoomBy(1.0).animate(CameraAnimation.Easing))
+                        }
+                    }
+                    idleTick += 1
                 }
                 lastAppliedCenter = currentCenter
                 lastRecenterRequest = currentRecenterRequest
                 naverMap = map
             }
         }.onFailure {
-            usePlaceholder = true
+            mapProblem = NAVER_LOAD_FAILED_MESSAGE
         }
 
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            overlayState.clear()
+            overlays.clear()
             naverMap = null
             if (resumed && !destroyed) {
                 runCatching { mapView.onPause() }
@@ -305,358 +389,220 @@ fun NaverMapView(
         }
     }
 
-    LaunchedEffect(naverMap, isDark) {
+    // Content padding = the part of the map covered by the sheet / side panel. The SDK centres the camera in the
+    // padded area, so focus, follow and fit land in the visible rectangle; the radius sent to the server is that of
+    // the visible rectangle only (web `visibleArea`, shared MapMath).
+    LaunchedEffect(naverMap, rawInsets, viewW, viewH) {
         val map = naverMap ?: return@LaunchedEffect
-        map.mapType = if (isDark) NaverMap.MapType.Navi else NaverMap.MapType.Basic
-        map.isNightModeEnabled = isDark
+        if (viewW <= 0 || viewH <= 0) return@LaunchedEffect
+        val eff = effectiveInsets(rawInsets, viewW, viewH)
+        val cur = map.contentPadding
+        if (cur[0] == eff.left && cur[1] == eff.top && cur[2] == eff.right && cur[3] == eff.bottom) return@LaunchedEffect
+        map.setContentPadding(eff.left, eff.top, eff.right, eff.bottom)
+        overlays.viewBox = viewBoxOf(map)
+        wake.trySend(Unit)
+        // Re-query once the layout settles (web scheduleAreaLayoutSync, 150 ms).
+        delay(150)
+        if (idleGate.firstIdleConsumed) {
+            emitVisibleArea(map, viewW, viewH, rawInsets) { lat, lng, r -> currentScene.effective()?.onCameraIdle?.invoke(lat, lng, r) }
+        }
     }
 
-    LaunchedEffect(naverMap, center, recenterRequest, minimal) {
+    LaunchedEffect(naverMap, scene.center, scene.recenterRequest) {
         val map = naverMap ?: return@LaunchedEffect
-        val target = center ?: return@LaunchedEffect
-        val explicitRecenter = recenterRequest != lastRecenterRequest
+        val target = scene.center ?: return@LaunchedEffect
+        val explicitRecenter = scene.recenterRequest != lastRecenterRequest
         if (explicitRecenter || target != lastAppliedCenter) {
             lastAppliedCenter = target
-            lastRecenterRequest = recenterRequest
+            lastRecenterRequest = scene.recenterRequest
             idleGate.programmaticMove = true
-            val targetZoom = if (minimal) MinimalZoom else max(map.cameraPosition.zoom, 15.0)
             map.moveCamera(
-                CameraUpdate.scrollAndZoomTo(LatLng(target.lat, target.lng), targetZoom)
+                CameraUpdate.scrollAndZoomTo(LatLng(target.lat, target.lng), max(map.cameraPosition.zoom, FocusZoom))
                     .animate(CameraAnimation.Easing),
             )
         }
     }
 
-    val busSizePx = with(density) { 16.dp.toPx().roundToInt().coerceAtLeast(16) }
-    val stopSizePx = with(density) { 10.dp.toPx().roundToInt().coerceAtLeast(10) }
-    val selectedStopSizePx = with(density) { 14.dp.toPx().roundToInt().coerceAtLeast(14) }
-    val strokePx = with(density) { 2.dp.toPx() }
-    val pathWidthPx = with(density) { 4.dp.toPx().roundToInt().coerceAtLeast(4) }
-    val pathOutlinePx = with(density) { 1.dp.toPx().roundToInt().coerceAtLeast(1) }
-
-    LaunchedEffect(naverMap, buses, stops, polyline, selectedBsId, colors) {
+    // Fit the active route: 40 dp + the covering sheet's inset on every side, then one more zoom step if it still
+    // fills less than half of the padded rectangle.
+    val fitRequest = layer?.fitRouteRequest ?: 0
+    val fitStops = layer?.routeStops?.size ?: 0
+    LaunchedEffect(naverMap, fitRequest, fitStops) {
         val map = naverMap ?: return@LaunchedEffect
-        overlayState.syncBuses(
-            map = map,
-            buses = buses,
-            colors = colors,
-            sizePx = busSizePx,
-            strokePx = strokePx,
-            onBusTap = { currentOnBusTap(it) },
-        )
-        overlayState.syncStops(
-            map = map,
-            stops = stops,
-            selectedBsId = selectedBsId,
-            colors = colors,
-            sizePx = stopSizePx,
-            selectedSizePx = selectedStopSizePx,
-            strokePx = strokePx,
-            onStopTap = { currentOnStopTap(it) },
-        )
-        overlayState.syncPolyline(
-            map = map,
-            polyline = polyline,
-            colorArgb = colors.accent.toArgb(),
-            outlineArgb = colors.bg.toArgb(),
-            widthPx = pathWidthPx,
-            outlinePx = pathOutlinePx,
-        )
+        val l = currentLayer ?: return@LaunchedEffect
+        if (fitRequest == 0 || fitRequest == fit.lastRequest) return@LaunchedEffect
+        val points = fitPointsOf(l)
+        if (points.isEmpty()) return@LaunchedEffect
+        delay(60)
+        fit.lastRequest = fitRequest
+        val bounds = LatLngBounds.fromOrNull(points.map { LatLng(it.lat, it.lng) }) ?: return@LaunchedEffect
+        val pad = (FitPaddingDp * density).roundToInt()
+        idleGate.programmaticMove = true
+        fit.pendingBounds = bounds
+        map.moveCamera(CameraUpdate.fitBounds(bounds, pad, pad, pad, pad).animate(CameraAnimation.Easing))
     }
 
-    AndroidView(
-        modifier = modifier,
-        factory = { mapView },
-    )
-}
-
-private fun vehicleMarkerColor(region: Region, express: Boolean, colors: DgColors): Color =
-    regionColor(region = region, express = express, colors = colors)
-
-private data class IconKey(val fillArgb: Int, val strokeArgb: Int, val sizePx: Int)
-
-private class BusMarkerEntry(
-    val marker: Marker,
-    var lat: Double,
-    var lng: Double,
-    var iconKey: IconKey,
-    var routeNo: String,
-    var captionColorArgb: Int,
-    var captionHaloArgb: Int,
-    var visible: Boolean,
-    var vehicle: MapBus,
-)
-
-private class StopMarkerEntry(
-    val marker: Marker,
-    var lat: Double,
-    var lng: Double,
-    var selected: Boolean,
-    var iconKey: IconKey,
-    var visible: Boolean,
-)
-
-private class MapOverlayState {
-    private val iconCache = HashMap<IconKey, OverlayImage>()
-    private val busMarkers = HashMap<String, BusMarkerEntry>()
-    private val stopMarkers = HashMap<String, StopMarkerEntry>()
-    private var pathOverlay: PathOverlay? = null
-    private var lastPolyline: List<Pair<Double, Double>> = emptyList()
-    private var lastPathColorArgb: Int = 0
-    private var lastPathOutlineArgb: Int = 0
-
-    private fun dotIcon(key: IconKey, strokePx: Float): OverlayImage =
-        iconCache.getOrPut(key) {
-            val bitmap = Bitmap.createBitmap(key.sizePx, key.sizePx, Bitmap.Config.ARGB_8888)
-            val canvas = AndroidCanvas(bitmap)
-            val cx = key.sizePx / 2f
-            val cy = key.sizePx / 2f
-            val radius = (key.sizePx / 2f) - (strokePx / 2f)
-            val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.FILL
-                color = key.fillArgb
-            }
-            val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeWidth = strokePx
-                color = key.strokeArgb
-            }
-            canvas.drawCircle(cx, cy, radius, fillPaint)
-            canvas.drawCircle(cx, cy, radius, strokePaint)
-            OverlayImage.fromBitmap(bitmap)
+    // Scene sync: diff the screens' layer into overlays.
+    LaunchedEffect(naverMap, layer, catalog, zoomInt, isDark, idleTick, viewW, viewH) {
+        val map = naverMap ?: return@LaunchedEffect
+        val l = layer
+        if (l == null) {
+            overlays.clear()
+            return@LaunchedEffect
         }
-
-    fun syncBuses(
-        map: NaverMap,
-        buses: List<MapBus>,
-        colors: DgColors,
-        sizePx: Int,
-        strokePx: Float,
-        onBusTap: (MapBus) -> Unit,
-    ) {
-        val activeIds = HashSet<String>(buses.size)
-        val strokeArgb = colors.bg.toArgb()
-        val captionColorArgb = colors.fg.toArgb()
-        val captionHaloArgb = colors.bg.toArgb()
-
-        for (bus in buses) {
-            activeIds.add(bus.id)
-            val regionArgb = vehicleMarkerColor(bus.region, bus.express, colors).toArgb()
-            // A stop-level position is an estimate: hollow dot with a region ring instead of a solid fix.
-            val fillArgb = if (bus.stopLevel) (regionArgb and 0x00FFFFFF) or 0x40000000 else regionArgb
-            val ringArgb = if (bus.stopLevel) regionArgb else strokeArgb
-            val iconKey = IconKey(fillArgb, ringArgb, sizePx)
-            val existing = busMarkers[bus.id]
-            if (existing == null) {
-                val marker = Marker().apply {
-                    position = LatLng(bus.lat, bus.lng)
-                    anchor = PointF(0.5f, 0.5f)
-                    icon = dotIcon(iconKey, strokePx)
-                    captionText = bus.routeNo
-                    captionTextSize = 11f
-                    captionColor = captionColorArgb
-                    captionHaloColor = captionHaloArgb
-                    captionMinZoom = 12.0
-                    isHideCollidedCaptions = true
-                    zIndex = 20
-                }
-                val entry = BusMarkerEntry(
-                    marker = marker,
-                    lat = bus.lat,
-                    lng = bus.lng,
-                    iconKey = iconKey,
-                    routeNo = bus.routeNo,
-                    captionColorArgb = captionColorArgb,
-                    captionHaloArgb = captionHaloArgb,
-                    visible = true,
-                    vehicle = bus,
-                )
-                marker.setOnClickListener {
-                    onBusTap(entry.vehicle)
-                    true
-                }
-                marker.map = map
-                busMarkers[bus.id] = entry
-            } else {
-                existing.vehicle = bus
-                if (existing.lat != bus.lat || existing.lng != bus.lng) {
-                    existing.marker.position = LatLng(bus.lat, bus.lng)
-                    existing.lat = bus.lat
-                    existing.lng = bus.lng
-                }
-                if (existing.iconKey != iconKey) {
-                    existing.marker.icon = dotIcon(iconKey, strokePx)
-                    existing.iconKey = iconKey
-                }
-                if (existing.routeNo != bus.routeNo) {
-                    existing.marker.captionText = bus.routeNo
-                    existing.routeNo = bus.routeNo
-                }
-                if (existing.captionColorArgb != captionColorArgb) {
-                    existing.marker.captionColor = captionColorArgb
-                    existing.captionColorArgb = captionColorArgb
-                }
-                if (existing.captionHaloArgb != captionHaloArgb) {
-                    existing.marker.captionHaloColor = captionHaloArgb
-                    existing.captionHaloArgb = captionHaloArgb
-                }
-                if (!existing.visible) {
-                    existing.marker.isVisible = true
-                    existing.visible = true
-                }
-            }
-        }
-
-        val iterator = busMarkers.entries.iterator()
-        while (iterator.hasNext()) {
-            val (id, entry) = iterator.next()
-            if (id !in activeIds) {
-                entry.marker.map = null
-                iterator.remove()
-            }
-        }
+        overlays.sync(
+            map,
+            ApplyCtx(
+                layer = l, zoom = zoomInt, dark = isDark, catalog = catalog,
+                nowMs = System.currentTimeMillis(), viewW = viewW, viewH = viewH,
+                metersPerDp = map.projection.metersPerDp,
+            ),
+        )
+        wake.trySend(Unit)
     }
 
-    fun syncStops(
-        map: NaverMap,
-        stops: List<MapStop>,
-        selectedBsId: String?,
-        colors: DgColors,
-        sizePx: Int,
-        selectedSizePx: Int,
-        strokePx: Float,
-        onStopTap: (String) -> Unit,
-    ) {
-        val activeIds = HashSet<String>(stops.size)
-        val regularKey = IconKey(
-            fillArgb = colors.bg.toArgb(),
-            strokeArgb = colors.muted.toArgb(),
-            sizePx = sizePx,
-        )
-        val selectedKey = IconKey(
-            fillArgb = colors.accent.toArgb(),
-            strokeArgb = colors.bg.toArgb(),
-            sizePx = selectedSizePx,
-        )
-
-        for (stop in stops) {
-            activeIds.add(stop.bsId)
-            val isSelected = stop.bsId == selectedBsId
-            val iconKey = if (isSelected) selectedKey else regularKey
-            val existing = stopMarkers[stop.bsId]
-            if (existing == null) {
-                val bsId = stop.bsId
-                val marker = Marker().apply {
-                    position = LatLng(stop.lat, stop.lng)
-                    anchor = PointF(0.5f, 0.5f)
-                    icon = dotIcon(iconKey, strokePx)
-                    zIndex = if (isSelected) 15 else 10
-                    setOnClickListener {
-                        onStopTap(bsId)
-                        true
+    // Per-frame loop (~30 fps, Compose frame clock = Choreographer): replay the buses, tails, pulse, follow pan.
+    // It sleeps while nothing moves and wakes on new data or camera changes.
+    LaunchedEffect(naverMap, overlays) {
+        val map = naverMap ?: return@LaunchedEffect
+        var idle = 0
+        var lastStyle = 0L
+        var lastCluster = 0L
+        var lastFollow = 0L
+        var lastPan: LatLng? = null
+        while (isActive) {
+            if (idle >= IDLE_FRAMES || !overlays.hasBuses && !overlays.hasPulse) {
+                val signalled = withTimeoutOrNull(STYLE_TICK_MS) { wake.receive(); true } == true
+                if (signalled) idle = 0
+            }
+            val started = SystemClock.uptimeMillis()
+            withFrameNanos { }
+            val now = System.currentTimeMillis()
+            var active = overlays.tick(now, map.projection.metersPerDp)
+            if (now - lastStyle >= STYLE_TICK_MS) {
+                lastStyle = now
+                overlays.restyle(now)
+                overlays.updateStopped(force = false, nowMs = now)
+            }
+            if (now - lastCluster >= CLUSTER_MS) {
+                lastCluster = now
+                overlays.recomputeCulling(map)
+                overlays.recomputeClusters(map, viewW, viewH)
+            }
+            val l = currentLayer
+            val followed = l?.followedId
+            if (l != null && l.followCamera && followed != null) {
+                active = true
+                if (followDue(now, lastFollow, touch.down)) {
+                    val p = overlays.vehiclePos(followed)
+                    if (p != null && p != lastPan) {
+                        lastFollow = now
+                        lastPan = p
+                        idleGate.programmaticMove = true
+                        map.moveCamera(CameraUpdate.scrollTo(p).animate(CameraAnimation.Linear, FOLLOW_PAN_MS))
                     }
-                    this.map = map
                 }
-                stopMarkers[stop.bsId] = StopMarkerEntry(
-                    marker = marker,
-                    lat = stop.lat,
-                    lng = stop.lng,
-                    selected = isSelected,
-                    iconKey = iconKey,
-                    visible = true,
-                )
             } else {
-                if (existing.lat != stop.lat || existing.lng != stop.lng) {
-                    existing.marker.position = LatLng(stop.lat, stop.lng)
-                    existing.lat = stop.lat
-                    existing.lng = stop.lng
-                }
-                if (existing.iconKey != iconKey) {
-                    existing.marker.icon = dotIcon(iconKey, strokePx)
-                    existing.iconKey = iconKey
-                }
-                if (existing.selected != isSelected) {
-                    existing.marker.zIndex = if (isSelected) 15 else 10
-                    existing.selected = isSelected
-                }
-                if (!existing.visible) {
-                    existing.marker.isVisible = true
-                    existing.visible = true
-                }
+                lastPan = null
             }
-        }
-
-        val iterator = stopMarkers.entries.iterator()
-        while (iterator.hasNext()) {
-            val (id, entry) = iterator.next()
-            if (id !in activeIds) {
-                entry.marker.map = null
-                iterator.remove()
-            }
+            if (active) idle = 0 else idle++
+            val spent = SystemClock.uptimeMillis() - started
+            if (spent < FRAME_MS) delay(FRAME_MS - spent)
         }
     }
 
-    fun syncPolyline(
-        map: NaverMap,
-        polyline: List<Pair<Double, Double>>,
-        colorArgb: Int,
-        outlineArgb: Int,
-        widthPx: Int,
-        outlinePx: Int,
+    Box(
+        modifier = modifier
+            .onSizeChanged { viewW = it.width; viewH = it.height }
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        touch.down = event.changes.any { it.pressed }
+                    }
+                }
+            },
     ) {
-        if (polyline.size < 2) {
-            pathOverlay?.map = null
-            lastPolyline = emptyList()
-            return
+        AndroidView(modifier = Modifier.fillMaxSize(), factory = { mapView })
+        popover?.let { state ->
+            ClusterPopover(
+                state = state,
+                onPick = { v ->
+                    popover = null
+                    currentScene.effective()?.onVehicleTap?.invoke(v)
+                },
+                onDismiss = { popover = null },
+            )
         }
-        val overlay = pathOverlay ?: PathOverlay().also {
-            it.width = widthPx
-            it.outlineWidth = outlinePx
-            it.zIndex = 5
-            pathOverlay = it
-        }
-        if (polyline != lastPolyline) {
-            overlay.coords = polyline.map { (lat, lng) -> LatLng(lat, lng) }
-            lastPolyline = polyline
-        }
-        if (lastPathColorArgb != colorArgb) {
-            overlay.color = colorArgb
-            lastPathColorArgb = colorArgb
-        }
-        if (lastPathOutlineArgb != outlineArgb) {
-            overlay.outlineColor = outlineArgb
-            lastPathOutlineArgb = outlineArgb
-        }
-        if (overlay.map != map) {
-            overlay.map = map
-        }
-    }
-
-    fun clear() {
-        for (entry in busMarkers.values) {
-            entry.marker.map = null
-        }
-        busMarkers.clear()
-        for (entry in stopMarkers.values) {
-            entry.marker.map = null
-        }
-        stopMarkers.clear()
-        pathOverlay?.map = null
-        pathOverlay = null
-        lastPolyline = emptyList()
-        iconCache.clear()
     }
 }
 
+/** Visible view (padding area included) grown by 25 %: buses outside it skip `setPosition`. */
+private fun viewBoxOf(map: NaverMap): GeoBox? {
+    val b = runCatching { map.coveringBounds }.getOrNull() ?: return null
+    if (!b.isValid) return null
+    return GeoBox.grown(b.southLatitude, b.westLongitude, b.northLatitude, b.eastLongitude, 0.25)
+}
+
+/**
+ * Centre and radius of the visible (padded) rectangle through the shared [MapMath]; the SDK's content bounds are the
+ * fallback and the sanity check (a projection that disagrees by more than half is not trusted).
+ */
+private fun emitVisibleArea(
+    map: NaverMap,
+    viewW: Int,
+    viewH: Int,
+    insets: MapInsetsPx,
+    sink: (Double, Double, Double) -> Unit,
+) {
+    val target = map.cameraPosition.target
+    val bounds = map.contentBounds
+    val boundsRadius = if (bounds.isValid) target.distanceTo(bounds.northEast) else null
+    val area = runCatching {
+        if (viewW <= 0 || viewH <= 0) return@runCatching null
+        val proj = map.projection
+        val centre = proj.fromScreenLocation(PointF(viewW / 2f, viewH / 2f))
+        val mpp = proj.metersPerPixel
+        if (mpp <= 0.0) null else visibleAreaOf(centre.latitude, centre.longitude, viewW, viewH, insets, mpp)
+    }.getOrNull()
+    if (area != null && (boundsRadius == null || abs(area.radiusM - boundsRadius) <= boundsRadius * 0.5)) {
+        sink(area.lat, area.lng, area.radiusM.coerceIn(100.0, 50_000.0))
+        return
+    }
+    sink(target.latitude, target.longitude, (boundsRadius ?: 1000.0).coerceIn(100.0, 50_000.0))
+}
+
+private fun extraFitStepWanted(
+    map: NaverMap,
+    bounds: LatLngBounds,
+    viewW: Int,
+    viewH: Int,
+    insets: MapInsetsPx,
+    density: Float,
+): Boolean = runCatching {
+    val proj = map.projection
+    val sw = proj.toScreenLocation(bounds.southWest)
+    val ne = proj.toScreenLocation(bounds.northEast)
+    val eff = effectiveInsets(insets, viewW, viewH)
+    val pad = 2 * FitPaddingDp * density
+    needsExtraFitStep(
+        boundsWpx = abs(ne.x - sw.x).toDouble(),
+        boundsHpx = abs(sw.y - ne.y).toDouble(),
+        rectWpx = (viewW - eff.left - eff.right - pad).toDouble(),
+        rectHpx = (viewH - eff.top - eff.bottom - pad).toDouble(),
+    )
+}.getOrDefault(false)
+
+/** Grid placeholder when the Naver SDK is unavailable: lists what the map would draw, taps still work. */
 @Composable
 private fun MapPlaceholder(
     modifier: Modifier,
+    message: String,
     buses: List<MapBus>,
     stops: List<MapStop>,
     selectedBsId: String?,
     onStopTap: (String) -> Unit,
     onBusTap: (MapBus) -> Unit,
-    minimal: Boolean = false,
 ) {
     val colors = Dg.colors
     Box(
@@ -679,128 +625,98 @@ private fun MapPlaceholder(
             }
         }
 
-        if (minimal) {
-            val stop = stops.firstOrNull { it.bsId == selectedBsId } ?: stops.firstOrNull()
-            if (stop != null) {
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .padding(horizontal = 16.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(colors.bg.copy(alpha = 0.9f))
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Box(
+        if (message.isNotBlank()) {
+            Text(
+                text = message,
+                color = colors.fg,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 72.dp, start = 16.dp, end = 16.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(colors.bg.copy(alpha = 0.92f))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            )
+        }
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 96.dp, bottom = 260.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (buses.isNotEmpty()) {
+                item(key = "hdr-buses") {
+                    SectionHeader("운행 버스 ${buses.size}")
+                }
+                items(buses, key = { "bus-${it.id}" }) { bus ->
+                    Row(
                         modifier = Modifier
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            .background(colors.accent),
-                    )
-                    Text(
-                        text = stop.name,
-                        color = colors.fg,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(colors.bg.copy(alpha = 0.85f))
+                            .clickable { onBusTap(bus) }
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(10.dp)
+                                .clip(CircleShape)
+                                .background(regionColor(bus.region, bus.express, colors)),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        RouteSign(routeNo = bus.routeNo, region = bus.region, express = bus.express)
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = bus.plate ?: bus.id,
+                            color = colors.fg,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
             }
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(
-                    start = 16.dp,
-                    end = 16.dp,
-                    top = 96.dp,
-                    bottom = 260.dp,
-                ),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                if (buses.isNotEmpty()) {
-                    item(key = "hdr-buses") {
-                        SectionHeader("운행 버스 ${buses.size}")
-                    }
-                    items(buses, key = { "bus-${it.id}" }) { bus ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(colors.bg.copy(alpha = 0.85f))
-                                .clickable { onBusTap(bus) }
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(10.dp)
-                                    .clip(CircleShape)
-                                    .background(vehicleMarkerColor(bus.region, bus.express, colors)),
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            RouteSign(
-                                routeNo = bus.routeNo,
-                                region = bus.region,
-                                express = bus.express,
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                text = bus.plate ?: bus.id,
-                                color = colors.fg,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                    }
-                }
 
-                if (stops.isNotEmpty()) {
-                    item(key = "hdr-stops") {
-                        Spacer(Modifier.height(6.dp))
-                        SectionHeader("정류장 ${stops.size}")
-                    }
-                    items(stops, key = { "stop-${it.bsId}" }) { stop ->
-                        val isSelected = stop.bsId == selectedBsId
-                        Row(
+            if (stops.isNotEmpty()) {
+                item(key = "hdr-stops") {
+                    Spacer(Modifier.height(6.dp))
+                    SectionHeader("정류장 ${stops.size}")
+                }
+                items(stops, key = { "stop-${it.bsId}" }) { stop ->
+                    val isSelected = stop.bsId == selectedBsId
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (isSelected) colors.accentSoft else colors.bg.copy(alpha = 0.85f))
+                            .clickable { onStopTap(stop.bsId) }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(
-                                    if (isSelected) colors.accentSoft else colors.bg.copy(alpha = 0.85f),
-                                )
-                                .clickable { onStopTap(stop.bsId) }
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(if (isSelected) colors.accent else colors.muted),
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                text = stop.name,
-                                color = colors.fg,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(if (isSelected) colors.accent else colors.muted),
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = stop.name,
+                            color = colors.fg,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
                     }
                 }
             }
         }
     }
 }
-
-@Suppress("unused")
-private fun formatDistance(meters: Int): String =
-    if (meters < 1000) "${meters}m" else String.format(Locale.US, "%.1fkm", meters / 1000.0)

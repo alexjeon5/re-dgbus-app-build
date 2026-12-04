@@ -6,8 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,33 +16,49 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import net.hanggok.dgbus.auth.AuthManager
 import net.hanggok.dgbus.auth.AuthState
-import net.hanggok.dgbus.store.SettingsStore
-import net.hanggok.dgbus.store.ThemePref
+import net.hanggok.dgbus.android.screens.settings.THEME_OPTIONS
+import net.hanggok.dgbus.android.screens.settings.SettingsRow
+import net.hanggok.dgbus.android.screens.settings.ToggleSpec
+import net.hanggok.dgbus.android.screens.settings.settingsRows
 import net.hanggok.dgbus.android.ui.Dg
 import net.hanggok.dgbus.android.ui.DgIcons
 import net.hanggok.dgbus.android.ui.DgTokens
-import net.hanggok.dgbus.android.ui.GlassPanel
-import net.hanggok.dgbus.android.ui.IconButtonGlass
+import net.hanggok.dgbus.android.ui.FlatIconButton
 import net.hanggok.dgbus.android.ui.SectionHeader
+import net.hanggok.dgbus.store.SettingsStore
+import net.hanggok.dgbus.store.ThemePref
+import net.hanggok.dgbus.store.get
 
 @Composable
 fun SettingsScreen(
@@ -52,83 +68,163 @@ fun SettingsScreen(
 ) {
     val colors = Dg.colors
     val themePref by settings.theme.collectAsState()
+    val layers by settings.layers.collectAsState()
     val authState by auth.state.collectAsState()
     val scope = rememberCoroutineScope()
+    var advancedOpen by rememberSaveable { mutableStateOf(false) }
+    val rows = remember(advancedOpen) { settingsRows(advancedOpen, BuildConfig.VERSION_NAME) }
+    val canLogout = authState !is AuthState.NeedsLogin
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(colors.bg)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(vertical = 12.dp),
+            .statusBarsPadding(),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            IconButtonGlass(
-                icon = DgIcons.Back,
-                onClick = onBack,
-                contentDescription = "뒤로",
-            )
+            FlatIconButton(icon = DgIcons.Back, onClick = onBack, contentDescription = "뒤로")
             Text(
                 text = "설정",
                 color = colors.fg,
-                fontSize = 17.sp,
+                fontSize = 18.sp,
                 fontWeight = DgTokens.Type.strongWeight,
             )
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
-
-        SectionHeader(text = "화면")
-
-        ThemeSegmentedControl(
-            selected = themePref,
-            onSelect = settings::setTheme,
-            modifier = Modifier.padding(horizontal = 16.dp),
-        )
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        SectionHeader(text = "계정")
-
-        GlassPanel(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp),
-            shape = RoundedCornerShape(DgTokens.Radius.block),
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().weight(1f).navigationBarsPadding(),
+            contentPadding = PaddingValues(bottom = 24.dp),
         ) {
-            val canLogout = authState !is AuthState.NeedsLogin
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = 52.dp)
-                    .clickable(enabled = canLogout, role = Role.Button) {
-                        scope.launch { auth.logout() }
-                    }
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = "로그아웃",
-                    color = if (canLogout) colors.err else colors.muted,
-                    fontSize = DgTokens.Type.bodySize,
-                    fontWeight = FontWeight.Medium,
-                )
-                Icon(
-                    imageVector = DgIcons.Chevron,
-                    contentDescription = null,
-                    tint = colors.muted,
-                    modifier = Modifier.size(16.dp),
-                )
+            items(items = rows, key = { it.key }) { row ->
+                when (row) {
+                    SettingsRow.Theme -> ThemeSegmentedControl(
+                        selected = themePref,
+                        onSelect = settings::setTheme,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+                    is SettingsRow.Header -> SectionHeader(row.text)
+                    is SettingsRow.Toggle -> ToggleRow(
+                        spec = row.spec,
+                        checked = layers.get(row.spec.key),
+                        onChange = { settings.setLayer(row.spec.key, it) },
+                    )
+                    SettingsRow.AdvancedFold -> FoldRow(
+                        text = "고급",
+                        open = advancedOpen,
+                        onClick = { advancedOpen = !advancedOpen },
+                    )
+                    SettingsRow.Logout -> LogoutRow(
+                        enabled = canLogout,
+                        onClick = { scope.launch { auth.logout() } },
+                    )
+                    is SettingsRow.Version -> Text(
+                        text = row.text,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp),
+                        color = colors.muted,
+                        fontSize = DgTokens.Type.chipSize,
+                        textAlign = TextAlign.Center,
+                    )
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun ToggleRow(spec: ToggleSpec, checked: Boolean, onChange: (Boolean) -> Unit) {
+    val colors = Dg.colors
+    Column {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 52.dp)
+                .toggleable(value = checked, role = Role.Switch, onValueChange = onChange)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(
+                    text = spec.label,
+                    color = colors.fg,
+                    fontSize = DgTokens.Type.bodySize,
+                    lineHeight = 20.sp,
+                )
+                if (spec.hint != null) {
+                    Text(
+                        text = spec.hint,
+                        color = colors.muted,
+                        fontSize = DgTokens.Type.chipSize,
+                        lineHeight = 16.sp,
+                    )
+                }
+            }
+            Switch(
+                checked = checked,
+                onCheckedChange = null,
+                colors = SwitchDefaults.colors(
+                    checkedTrackColor = colors.accent,
+                    checkedThumbColor = colors.onAccent,
+                    uncheckedTrackColor = colors.bg2,
+                    uncheckedThumbColor = colors.muted,
+                    uncheckedBorderColor = colors.line,
+                ),
+            )
+        }
+        HorizontalDivider(thickness = 0.5.dp, color = colors.line, modifier = Modifier.padding(horizontal = 16.dp))
+    }
+}
+
+@Composable
+private fun FoldRow(text: String, open: Boolean, onClick: () -> Unit) {
+    val colors = Dg.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 52.dp)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = text,
+            color = colors.muted,
+            fontSize = DgTokens.Type.chipSize,
+            fontWeight = DgTokens.Type.strongWeight,
+        )
+        Icon(
+            imageVector = DgIcons.Chevron,
+            contentDescription = if (open) "접기" else "펼치기",
+            tint = colors.muted,
+            modifier = Modifier.size(16.dp).rotate(if (open) 90f else 0f),
+        )
+    }
+}
+
+@Composable
+private fun LogoutRow(enabled: Boolean, onClick: () -> Unit) {
+    val colors = Dg.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 52.dp)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "로그아웃",
+            color = if (enabled) colors.err else colors.muted,
+            fontSize = DgTokens.Type.bodySize,
+            fontWeight = FontWeight.Medium,
+        )
     }
 }
 
@@ -140,17 +236,11 @@ private fun ThemeSegmentedControl(
 ) {
     val colors = Dg.colors
     val shape = RoundedCornerShape(DgTokens.Radius.control)
-    val options = listOf(
-        ThemePref.System to "시스템",
-        ThemePref.Light to "라이트",
-        ThemePref.Dark to "다크",
-    )
-
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        options.forEach { (pref, label) ->
+        THEME_OPTIONS.forEach { (pref, label) ->
             val isSelected = pref == selected
             Box(
                 modifier = Modifier
@@ -158,11 +248,7 @@ private fun ThemeSegmentedControl(
                     .height(DgTokens.Size.touch)
                     .clip(shape)
                     .background(if (isSelected) colors.fg else colors.bg2)
-                    .border(
-                        width = 1.dp,
-                        color = if (isSelected) colors.fg else colors.line,
-                        shape = shape,
-                    )
+                    .border(width = 1.dp, color = if (isSelected) colors.fg else colors.line, shape = shape)
                     .semantics { this.selected = isSelected }
                     .clickable(role = Role.RadioButton) { onSelect(pref) },
                 contentAlignment = Alignment.Center,

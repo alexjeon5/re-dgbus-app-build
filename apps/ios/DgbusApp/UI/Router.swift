@@ -14,9 +14,21 @@ final class Router: ObservableObject {
     @Published var showSettings = false
     @Published var wide = false
     @Published var mapFocus: MapFocus?
+    @Published var notice: String?
+    private var noticeTask: Task<Void, Never>?
 
-    func focusMap(lat: Double, lng: Double) {
-        mapFocus = MapFocus(lat: lat, lng: lng)
+    func focusMap(lat: Double, lng: Double, zoom: Double? = nil) {
+        mapFocus = MapFocus(lat: lat, lng: lng, zoom: zoom)
+    }
+
+    /// One short message (web toast, 3.8 s).
+    func toast(_ text: String) {
+        notice = text
+        noticeTask?.cancel()
+        noticeTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 3_800_000_000)
+            if !Task.isCancelled { self?.notice = nil }
+        }
     }
 
     func push(_ d: Destination) {
@@ -56,15 +68,33 @@ final class Router: ObservableObject {
         return nil
     }
 
-    /// dgbus://route/<id>, dgbus://stop/<bsId> (widget and Live Activity taps).
+    /// dgbus://route/<id or routeNo>, dgbus://stop/<bsId> (widget, Live Activity, and deep links).
     func open(url: URL) {
         guard url.scheme == "dgbus", let host = url.host else { return }
-        let id = url.lastPathComponent
+        let id = url.lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !id.isEmpty, id != "/" else { return }
         switch host {
-        case "route": push(.route(id))
-        case "stop": push(.stop(id))
-        default: break
+        case "route":
+            let queryRouteNo = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?.first(where: { $0.name == "routeNo" })?.value?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if let queryRouteNo, !queryRouteNo.isEmpty {
+                push(.route(id, routeNo: queryRouteNo))
+            } else if Self.looksLikeRouteId(id) {
+                push(.route(id, routeNo: nil))
+            } else {
+                push(.route(id, routeNo: id))
+            }
+        case "stop":
+            push(.stop(id))
+        default:
+            break
         }
+    }
+
+    private static func looksLikeRouteId(_ s: String) -> Bool {
+        let parts = s.split(separator: ",")
+        guard !parts.isEmpty else { return false }
+        return parts.allSatisfy { $0.count >= 8 && $0.allSatisfy(\.isNumber) }
     }
 }

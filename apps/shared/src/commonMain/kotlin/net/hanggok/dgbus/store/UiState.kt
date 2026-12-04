@@ -9,6 +9,7 @@ import net.hanggok.dgbus.LiveFeed
 import net.hanggok.dgbus.LiveSubscription
 import net.hanggok.dgbus.LiveTarget
 import net.hanggok.dgbus.Region
+import net.hanggok.dgbus.model.LatLng
 import net.hanggok.dgbus.model.RouteStop
 import net.hanggok.dgbus.model.StopArrival
 import net.hanggok.dgbus.model.Vehicle
@@ -90,7 +91,26 @@ data class VehicleUi(
     val seqKind: SeqKind? = null,
     /** bsId of the stop [seq] points to, resolved in this vehicle's own branch (route screen only). */
     val stopBsId: String? = null,
+    /** Full plate (`vhcNo`), for the map label fallback. */
+    val vhcNo: String? = null,
+    /** `gpsTm` "HHMMSS" KST of the newest fix, null when unknown. */
+    val gpsTm: String? = null,
+    /** Name of the stop the bus runs toward (newest chunk `dstBsNm`). */
+    val dstBsNm: String? = null,
+    /** 1 m vertices per chunk, oldest first; feeds the motion engine. */
+    val chunks: List<TrackChunk> = emptyList(),
+    /** Stop-level fix position (basis == StopLevel). */
+    val stopPos: LatLng? = null,
 )
+
+/** Age class of a vehicle fix (web `freshness`). */
+enum class Freshness { Live, Delayed, Lost, StopLevel }
+
+/** One chunk of the precise track: 1 m spaced vertices. */
+data class TrackChunk(val posNo: Int, val speedKmh: Double?, val points: List<LatLng>)
+
+/** A stop of the catalog as the map needs it. */
+data class CatalogStopUi(val bsId: String, val name: String, val lat: Double, val lng: Double)
 
 /** Whether a vehicle stands at a stop (`At`, stop-level fix) or runs toward it (`Next`, precise fix). */
 enum class SeqKind { At, Next }
@@ -122,6 +142,50 @@ data class HomeUiState(
     val updatedAt: Double? = null,
     /** Catalog stops within max(100, 300) m of the last GPS fix, nearest first, at most 6. Empty without a fix or catalog. */
     val nearbyStops: List<NearbyStopUi> = emptyList(),
+    val aroundSource: AroundSource = AroundSource.None,
+    /** Status line under the list title ("찾는 중", "주변 버스 조회 실패: …", ...). */
+    val aroundMessage: String = "",
+    /** "내 주변" / "이 지역" + count "N대". */
+    val title: String = "",
+    val rows: List<AroundRowUi> = emptyList(),
+    /** Me mode paused because the user panned away. */
+    val paused: Boolean = false,
+    val clamped: Boolean = false,
+    val clampedRadiusKm: Double? = null,
+    val favoriteCards: List<StopCardUi> = emptyList(),
+    val nearChips: List<NearbyStopUi> = emptyList(),
+    val selectedNearBsId: String? = null,
+    /** `usage.level == "warn"`: "오늘 조회량 증가로 갱신 지연". */
+    val budgetWarn: Boolean = false,
+)
+
+enum class AroundSource { None, Me, Map }
+
+enum class Trend { Toward, Away }
+
+/** One row of the around list. */
+data class AroundRowUi(
+    val vehicle: VehicleUi,
+    val trend: Trend?,
+    /** "120m", "1.2km". */
+    val distText: String,
+    /** "정차", "다가오는 중", "멀어지는 중", "지도 중심에서", "위치 확인 중". */
+    val stateText: String,
+    /** dirLabel or "{dstBsNm} 방향" / "방면 확인 중". */
+    val title: String,
+    val meta: List<String>,
+)
+
+/** A favourite stop card on the home screen: arrivals polled by the store. */
+data class StopCardUi(
+    val favoriteId: String,
+    val bsId: String,
+    val title: String,
+    /** Route filter text or "전체 노선". */
+    val subtitle: String,
+    val arrivals: List<ArrivalUi>,
+    val loading: Boolean,
+    val error: String?,
 )
 
 /** A stop of the route, for the stop list. */
@@ -163,6 +227,60 @@ data class RouteUiState(
     val region: Region = Region.Unknown,
     /** Vehicle chosen with `RouteStore.follow`; null = none. */
     val followedId: String? = null,
+    /** Official lines by direction key, one list of points per part (not smoothed; see [smoothPath]). */
+    val lines: Map<String, List<List<LatLng>>> = emptyMap(),
+    /** "A ↔ B", "A 왕복", "A 순환" or the type label. */
+    val subtitle: String = "",
+    /** Official type label (`TYPE_BY_TCD`). */
+    val typeLabel: String = "",
+    val circular: Boolean = false,
+    /** "실시간 · 3초 전", "공식 대체 위치", "연결 오류"... */
+    val statusText: String = "",
+    /** The status is older than 10 s (grey). */
+    val statusStale: Boolean = false,
+    val rows: List<RouteListRowUi> = emptyList(),
+    /** Active direction ("0"/"1"); null until known. */
+    val dir: String? = null,
+    val dirTabs: List<DirTabUi> = emptyList(),
+    val serviceLine: String = "",
+    val closedLine: String = "",
+    val repNote: String = "",
+    val nearPin: NearPinUi? = null,
+    val gapStrip: GapStripUi? = null,
+    val follow: FollowBarUi? = null,
+    /** true = "전체 노선" (all branches). */
+    val branchAll: Boolean = true,
+    /** routeId of the branch the list shows, null with [branchAll]. */
+    val listBranchId: String? = null,
+)
+
+/** One row of the route stop/bus list. */
+sealed interface RouteListRowUi {
+    data class Stop(val stop: RouteStopUi, val passed: Boolean, val nearMe: Boolean, val rideTarget: Boolean, val distText: String?) : RouteListRowUi
+    data class Bus(val vehicle: VehicleUi, val followed: Boolean, val passedBehind: Boolean, val meta: List<String>, val toMeText: String?) : RouteListRowUi
+    data class ForkHead(val key: String, val open: Boolean, val label: String, val busCount: Int) : RouteListRowUi
+    data class ForkBranch(val label: String) : RouteListRowUi
+}
+
+/** Direction tab: title "{shortStop(dest)} 방면", count "N대". */
+data class DirTabUi(val dir: String, val title: String, val count: Int)
+
+/** "내 근처 정류장" pin block of the route screen. */
+data class NearPinUi(val label: String, val stopName: String, val meta: String, val eta: String, val pre: Boolean, val bsId: String)
+
+/** Dispatch-gap strip (layer `strip`): positions 0..1 along the direction. */
+data class GapStripUi(val startName: String, val endName: String, val busFractions: List<Double>, val meFraction: Double?)
+
+/** Follow bar texts, same wording as the web. */
+data class FollowBarUi(
+    val routeNo: String,
+    val title: String,
+    val status: String,
+    val stale: Boolean,
+    val detail: String,
+    val toMe: String?,
+    val vehLine: String?,
+    val canRide: Boolean,
 )
 
 /** One arrival row of a stop. */
@@ -199,6 +317,36 @@ data class StopUiState(
     /** Position of the stop for the small map; null until the lookup found it. */
     val lat: Double? = null,
     val lng: Double? = null,
+    val wincId: String? = null,
+    /** Same-name stop on the other side of the road (unique match within 300 m), else null. */
+    val opposite: CatalogStopUi? = null,
+    val currentBlock: CurRouteBlockUi? = null,
+    val groups: List<ArrivalGroupUi> = emptyList(),
+    /** "빠른 순 · N개 노선" / "정차 노선". */
+    val listLabel: String = "",
+    /** Footer lines: "HH:MM:SS 기준", error text, "노선 정보 준비 중". */
+    val footer: List<String> = emptyList(),
+    val refreshing: Boolean = false,
+)
+
+/** Current-route block of the stop screen (opened from a route). */
+data class CurRouteBlockUi(val title: String, val buses: List<BusLineUi>, val trackIndex: Int?, val trackLength: Int)
+
+/** One bus line of an arrival row: "{N정거장 전/곧 도착} {bus-at stop · 저상 · note}". */
+data class BusLineUi(val gapText: String, val text: String, val lowFloor: Boolean?, val vehicleNo: String?)
+
+/** One time column ("이번 차"/"다음 차"): big text plus the gap text above it. */
+data class TimeCellUi(val gapText: String, val text: String, val estimated: Boolean, val preDeparture: Boolean, val departClock: String? = null)
+
+data class ArrivalRowUi(
+    val routeId: String?, val moveDir: String?, val label: String,
+    val front: BusLineUi?, val rear: BusLineUi?, val t1: TimeCellUi, val t2: TimeCellUi,
+    val ended: Boolean, val closed: Boolean,
+)
+
+data class ArrivalGroupUi(
+    val routeNo: String, val routeTCd: String?, val express: Boolean,
+    val head: ArrivalRowUi, val children: List<ArrivalRowUi>, val open: Boolean,
 )
 
 enum class SearchKind { Route, Stop }
@@ -216,6 +364,16 @@ data class SearchHit(
     /** Stops only: tap centers the map here. */
     val lat: Double? = null,
     val lng: Double? = null,
+    val wincId: String? = null,
+    /** Stops: "번호 {wincId} · 경유 {routes}" source. */
+    val routesText: String? = null,
+    /** Short branch text of a route hit (`routeNm` parentheses). */
+    val branchLabel: String = "",
+    val roundTrip: Boolean = false,
+    val startName: String? = null,
+    val endName: String? = null,
+    /** Official type label ("직행", "경산"...). */
+    val typeLabel: String = "",
 )
 
 data class SearchUiState(
@@ -286,13 +444,18 @@ internal fun Vehicle.toUi(hintTCd: String? = null): VehicleUi {
         lng = pos?.lng,
         heading = heading,
         basis = if (fix != null) PositionBasis.Precise else PositionBasis.StopLevel,
-        speedKmh = speed,
+        speedKmh = speed ?: chunks.lastOrNull { it.speed != null }?.speed,
         distM = distM,
         approaching = approaching,
         inRadius = inRadius,
         moveDir = moveDir,
         seq = stopSeq,
         seqKind = kind,
+        vhcNo = vhcNo,
+        gpsTm = gpsTm ?: chunks.lastOrNull { it.gpsTm != null }?.gpsTm,
+        dstBsNm = chunks.lastOrNull { !it.dstBsNm.isNullOrBlank() }?.dstBsNm,
+        chunks = chunks.map { TrackChunk(it.posNo, it.speed, it.v) },
+        stopPos = stopPos,
     )
 }
 
