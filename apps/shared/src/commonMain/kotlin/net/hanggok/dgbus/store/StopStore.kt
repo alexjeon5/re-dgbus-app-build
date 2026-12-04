@@ -1,0 +1,138 @@
+package net.hanggok.dgbus.store
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import net.hanggok.dgbus.LiveFeed
+import net.hanggok.dgbus.LiveTarget
+import net.hanggok.dgbus.api.DgbusApi
+import net.hanggok.dgbus.model.DgbusJson
+import net.hanggok.dgbus.model.StopInfoResponse
+import kotlin.time.Clock
+
+/**
+ * One stop: every update of the Stop subscription is the whole `/api/stops/{bsId}` response.
+ * The response has no stop name, so it is looked up once: first by a stop search for the id
+ * (cheap), and when that does not return the stop, in the stop catalog ([catalog] keeps the
+ * downloaded catalog, share one between stores). [name] seeds it when the caller already knows
+ * it. All methods are safe to call from any thread. The UI must call [stop] (or [close]) when the
+ * screen goes away, otherwise the subscription stays open and counts against the server's limit.
+ *
+ * A subscription error (`mode: "error"`, e.g. a refused subscription or a dropped socket) shows
+ * as [StopUiState.arrivalError] with the arrivals of the last good response kept.
+ */
+class StopStore internal constructor(
+    private val bsId: String,
+    feed: LiveFeed,
+    private val api: DgbusApi,
+    private val scope: CoroutineScope,
+    name: String? = null,
+    private val clock: Clock = Clock.System,
+    private val catalog: StopCatalogCache = StopCatalogCache(api),
+) : AutoCloseable {
+    private val _state = MutableStateFlow(StopUiState(bsId = bsId, name = name))
+    val state: StateFlow<StopUiState> = _state.asStateFlow()
+
+    private val nameJob = MutableStateFlow<Job?>(null)
+    private val started = MutableStateFlow(false)
+    private val binding = LiveBinding(
+        feed, scope,
+        wanted = { if (started.value) LiveTarget.Stop(bsId) else null },
+        onUpdate = ::onUpdate,
+        onBadUpdate = ::onBadUpdate,
+    )
+
+    fun start() {
+        started.value = true
+        binding.sync()
+        loadName()
+    }
+
+    fun stop() {
+        started.value = false
+        binding.sync()
+        nameJob.getAndUpdate { null }?.cancel()
+    }
+
+    /** Same as [stop]. */
+    override fun close() = stop()
+
+    private fun loadName() {
+        if (_state.value.lat != null) return
+        val running = nameJob.value
+        if (running?.isActive == true) return
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            var hit = lookup { api.stopsSearch(bsId).stops.firstOrNull { it.bsId == bsId }?.let { Triple(it.bsNm, it.lat, it.lng) } }
+            // A search by id can miss the stop (the result list is capped): ask the catalog.
+            if (hit == null) hit = lookup { catalog.entryOf(bsId)?.let { Triple(it.bsNm, it.lat, it.lng) } }
+            if (hit != null) _state.update { it.copy(name = it.name ?: hit.first, lat = hit.second, lng = hit.third) }
+        }
+        if (nameJob.compareAndSet(running, job)) job.start() else job.cancel()
+    }
+
+    /** The name is cosmetic: a failed lookup is null and the next start() tries again. */
+    private suspend fun <T> lookup(block: suspend () -> T?): T? =
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+
+    private fun onUpdate(obj: JsonObject) {
+        if ((obj["mode"] as? JsonPrimitive)?.contentOrNull == "error") {
+            val message = (obj["message"] as? JsonPrimitive)?.contentOrNull
+            _state.update { it.copy(arrivalError = message?.takeIf { m -> m.isNotBlank() } ?: "error", loaded = true) }
+            return
+        }
+        val info = DgbusJson.json.decodeFromJsonElement(StopInfoResponse.serializer(), obj)
+        val tcdByRoute = HashMap<String, String?>()
+        for (r in info.routes) if (tcdByRoute[r.routeId] == null) tcdByRoute[r.routeId] = r.routeTCd
+        val minute = ((clock.now().epochSeconds + KST_OFFSET_SEC) % 86_400 / 60).toInt()
+        val rows = info.arrivals.map { a -> a.toUi(a.routeId?.let(tcdByRoute::get), minute) }
+        _state.update {
+            it.copy(
+                arrivals = rows,
+                arrivalError = info.arrivalError?.takeIf { e -> e.isNotBlank() },
+                loaded = true,
+                updatedAt = info.updatedAt,
+            )
+        }
+    }
+
+    /** A payload that does not decode: the last arrivals stay and the error is shown. */
+    private fun onBadUpdate(e: Exception) {
+        _state.update { it.copy(arrivalError = e.message ?: "error", loaded = true) }
+    }
+
+    private companion object {
+        const val KST_OFFSET_SEC = 9 * 3600L
+    }
+}
+
+/** The stop catalog downloaded once. Concurrent first calls may download twice. */
+internal class StopCatalogCache(private val api: DgbusApi) {
+    private class Loaded(val entries: List<net.hanggok.dgbus.model.CatalogEntry>, val byId: Map<String, net.hanggok.dgbus.model.CatalogEntry>)
+
+    private val loaded = MutableStateFlow<Loaded?>(null)
+
+    private suspend fun load(): Loaded =
+        loaded.value ?: api.stopsCatalog().stops.let { list -> Loaded(list, list.associateBy { it.bsId }) }.also { loaded.value = it }
+
+    suspend fun nameOf(bsId: String): String? = load().byId[bsId]?.bsNm
+
+    suspend fun entryOf(bsId: String): net.hanggok.dgbus.model.CatalogEntry? = load().byId[bsId]
+
+    suspend fun entries(): List<net.hanggok.dgbus.model.CatalogEntry> = load().entries
+}
