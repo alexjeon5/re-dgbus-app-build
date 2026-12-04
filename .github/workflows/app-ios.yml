@@ -52,12 +52,14 @@ jobs:
           name: re-dgbus-ios-unsigned
           path: apps/ios/out/re-dgbus-unsigned.ipa
           if-no-files-found: error
-      - name: Publish the unsigned IPA of main
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      # Every push build replaces the .ipa of the prerelease `ipa-latest` (direct download, no zip).
+      - name: Publish the unsigned IPA as prerelease
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          notes="commit: ${GITHUB_SHA}
+          notes="branch: ${GITHUB_REF_NAME}
+          commit: ${GITHUB_SHA}
           built: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
           if gh release view ipa-latest >/dev/null 2>&1; then
             git tag -f ipa-latest "$GITHUB_SHA"
@@ -65,5 +67,5 @@ jobs:
             gh release upload ipa-latest out/re-dgbus-unsigned.ipa --clobber
             gh release edit ipa-latest --notes "$notes" --target "$GITHUB_SHA"
           else
-            gh release create ipa-latest out/re-dgbus-unsigned.ipa --prerelease --title "Unsigned IPA of the latest main build" --notes "$notes" --target "$GITHUB_SHA"
+            gh release create ipa-latest out/re-dgbus-unsigned.ipa --prerelease --title "Unsigned IPA (latest build)" --notes "$notes" --target "$GITHUB_SHA"
           fi
