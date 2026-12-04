@@ -5,7 +5,7 @@ import ActivityKit
 
 /// Types shared by the app and the widget extension (compiled into both targets).
 enum AppGroup {
-    static let id = "group.net.hanggok.dgbus"
+    static let id = "group.com.hanggok.dgbus"
     static var defaults: UserDefaults { UserDefaults(suiteName: id) ?? .standard }
 }
 
