@@ -17,9 +17,16 @@ class StopCatalog internal constructor(private val cache: StopCatalogCache) {
     private val _entries = MutableStateFlow<List<CatalogStopUi>>(emptyList())
     val entries: StateFlow<List<CatalogStopUi>> = _entries.asStateFlow()
 
+    /** Never throws (a Kotlin exception escaping a suspend call into Swift terminates the app); retries on the next call. */
+    @Throws(kotlin.coroutines.cancellation.CancellationException::class)
     suspend fun ensure() {
         if (_entries.value.isNotEmpty()) return
-        _entries.value = cache.entries().map { CatalogStopUi(it.bsId, it.bsNm, it.lat, it.lng) }
+        try {
+            _entries.value = cache.entries().map { CatalogStopUi(it.bsId, it.bsNm, it.lat, it.lng) }
+        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+        }
     }
 
     /** Same-name stop (normalised, ±건너/앞N) on the other side within 300 m; null unless exactly one. */

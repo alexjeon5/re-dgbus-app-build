@@ -134,8 +134,16 @@ class Dgbus private constructor(parts: Parts) : AutoCloseable {
     fun stopCatalog(): net.hanggok.dgbus.store.StopCatalog = stopCatalogPublic
 
     /** GPS fix if given, else `/api/geo/ip` (source cf|ipwho, within 60 km of the default centre). */
+    /** Never throws: a failed geo-IP lookup gives null (an exception escaping into Swift terminates the app). */
+    @Throws(kotlin.coroutines.cancellation.CancellationException::class)
     suspend fun startPosition(gpsLat: Double?, gpsLng: Double?): net.hanggok.dgbus.store.StartPosition? =
-        net.hanggok.dgbus.store.resolveStartPosition(gpsLat, gpsLng) { api.geoIp() }
+        try {
+            net.hanggok.dgbus.store.resolveStartPosition(gpsLat, gpsLng) { api.geoIp() }
+        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        }
 
     private val recentStore by lazy { net.hanggok.dgbus.store.RecentStore(prefs) }
     fun recents(): net.hanggok.dgbus.store.RecentStore = recentStore

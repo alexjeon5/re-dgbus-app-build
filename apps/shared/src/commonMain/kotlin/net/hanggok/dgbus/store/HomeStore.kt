@@ -92,7 +92,9 @@ class HomeStore internal constructor(
     private fun layers(): MapLayers = layerFlow?.value ?: MapLayers()
 
     /** Catalog stops near the last fix (the catalog is downloaded once; no catalog, no list). */
-    private fun refreshNearbyStops() {
+    private fun refreshNearbyStops() = swiftSafe { refreshNearbyStopsBody() }
+
+    private fun refreshNearbyStopsBody() {
         val cat = catalog ?: return
         val me = fix.value ?: run {
             _state.update { it.copy(nearbyStops = emptyList(), nearChips = emptyList(), selectedNearBsId = null) }
@@ -363,7 +365,9 @@ class HomeStore internal constructor(
     }
 
     /** Rows, title, messages and flags: everything derived from the vehicles, the source and the layers. */
-    private fun deriveNow() {
+    private fun deriveNow() = swiftSafe { deriveNowBody() }
+
+    private fun deriveNowBody() {
         val s = _state.value
         val c = ctl.value
         val layers = layers()
@@ -458,7 +462,9 @@ class HomeStore internal constructor(
         return ids.toList()
     }
 
-    private fun publishCards() {
+    private fun publishCards() = swiftSafe { publishCardsBody() }
+
+    private fun publishCardsBody() {
         val now = nowMs()
         val data = cache.value
         val pos = fix.value?.let { LatLng(it.first, it.second) }

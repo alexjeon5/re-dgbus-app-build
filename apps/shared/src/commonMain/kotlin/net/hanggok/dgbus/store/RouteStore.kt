@@ -187,6 +187,21 @@ class RouteStore internal constructor(
 
     /** Applies [change] to the state and fills everything derived; then makes sure the near-me arrivals are fetched. */
     private fun refresh(change: (RouteUiState) -> RouteUiState = { it }) {
+        try {
+            refreshBody(change)
+        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            recordSwiftSafeError(e)
+            // Keep the list usable: retry once without the GPS-dependent parts (near pin, distances).
+            if (inputs.value.me != null) swiftSafe {
+                inputs.update { it.copy(me = null) }
+                refreshBody(change)
+            }
+        }
+    }
+
+    private fun refreshBody(change: (RouteUiState) -> RouteUiState) {
         _state.update { derive(change(it)) }
         ensureNearArrivals()
     }

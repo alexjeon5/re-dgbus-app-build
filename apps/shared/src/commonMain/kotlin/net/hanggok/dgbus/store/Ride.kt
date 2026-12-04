@@ -178,7 +178,9 @@ class RideController internal constructor(
 
     // ---------------------------------------------------------------- transaction
 
-    private fun transact(block: Tx.() -> Unit) {
+    private fun transact(block: Tx.() -> Unit) = swiftSafe { transactBody(block) }
+
+    private fun transactBody(block: Tx.() -> Unit) {
         while (true) {
             val cur = core.value
             val tx = Tx(cur)

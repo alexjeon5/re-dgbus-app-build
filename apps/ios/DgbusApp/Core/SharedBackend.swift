@@ -7,6 +7,8 @@ import Shared   // Shared.xcframework from apps/shared (Kotlin Multiplatform, SK
 /// reshapes it into the UI models in `Core/Models.swift`.
 @MainActor
 final class SharedBackend: DgbusBackend {
+    var lastError: String? { SwiftSafeKt.lastSwiftSafeError }
+
     private let dgbus: Dgbus
 
     let connection: Store<ConnectionState>

@@ -125,9 +125,14 @@ struct SettingsView: View {
 
                 Section {
                 } footer: {
-                    Text("\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") · \(Bundle.main.bundleIdentifier ?? "")")
-                        .frame(maxWidth: .infinity)
-                        .textSelection(.enabled)
+                    VStack(spacing: 6) {
+                        Text("\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") · \(Bundle.main.bundleIdentifier ?? "")")
+                        if let err = env.backend.lastError {
+                            Text(err).font(.system(size: 10, design: .monospaced))
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .textSelection(.enabled)
                 }
             }
             .navigationTitle("설정")

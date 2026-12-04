@@ -5,6 +5,8 @@ import Foundation
 /// and is selected by the DGBUS_SHARED compile flag.
 @MainActor
 protocol DgbusBackend: AnyObject {
+    /// Last failure the shared core swallowed instead of aborting (settings footer, for bug reports).
+    var lastError: String? { get }
     var connection: Store<ConnectionState> { get }
     var auth: Store<AuthState> { get }
     var favorites: Store<[Favorite]> { get }
@@ -57,4 +59,8 @@ enum BackendFactory {
         return FakeBackend()
         #endif
     }
+}
+
+extension DgbusBackend {
+    var lastError: String? { nil }
 }

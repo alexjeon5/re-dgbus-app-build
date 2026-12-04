@@ -243,7 +243,9 @@ class StopStore internal constructor(
     }
 
     /** Applies [change], then recomputes the grouped rows, block and footer from [inputs]. */
-    private fun publish(change: (StopUiState) -> StopUiState = { it }) {
+    private fun publish(change: (StopUiState) -> StopUiState = { it }) = swiftSafe { publishBody(change) }
+
+    private fun publishBody(change: (StopUiState) -> StopUiState) {
         var wanted: Set<Triple<String, String, String>> = emptySet()
         _state.update { s ->
             val (next, w) = derive(change(s), inputs.value)
