@@ -59,7 +59,8 @@ jobs:
         env:
           NAVER_MAP_CLIENT_ID: ${{ secrets.NAVER_MAP_CLIENT_ID }}
         run: |
-          cd apps && ./gradlew --no-daemon :shared:jvmTest :androidApp:testDebugUnitTest :androidApp:assembleDebug
+          # :shared:jvmTest needs docs/contract (not mirrored to the public build repo); it runs on the dev host.
+          cd apps && ./gradlew --no-daemon :androidApp:testDebugUnitTest :androidApp:assembleDebug
       - name: Rename debug APK
         run: |
           apk=$(find apps/android/build/outputs/apk/debug -maxdepth 1 -name '*.apk' | head -1)
