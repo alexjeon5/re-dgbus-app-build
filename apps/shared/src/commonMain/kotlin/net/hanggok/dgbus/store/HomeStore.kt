@@ -548,8 +548,8 @@ class HomeStore internal constructor(
             val data = fetch(id)
             cache.update { m ->
                 val prev = m[id] ?: CardData()
-                val keep = if (data.arrivalError == null || prev.data == null) data else prev.data
-                m + (id to CardData(keep, if (data.arrivalError != null) CARD_ERROR else "", false, prev.attempt))
+                val keep = if (data.arrivalError.isNullOrBlank() || prev.data == null) data else prev.data
+                m + (id to CardData(keep, if (!data.arrivalError.isNullOrBlank()) CARD_ERROR else "", false, prev.attempt))
             }
             if (data.usage?.level == "warn") _state.update { it.copy(budgetWarn = true) }
         } catch (e: CancellationException) {
