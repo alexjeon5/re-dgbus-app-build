@@ -27,7 +27,6 @@ struct RouteStopRow: View {
         let highlighted = rideTarget || nearMe
         Button(action: onTap) {
             HStack(spacing: 8) {
-                Color.clear.frame(width: RouteListMetrics.chipColumn)
                 stopRail
                 Text(stop.name)
                     .font(.system(size: 15, weight: highlighted || stop.vehicleHere ? .semibold : .regular))
@@ -154,8 +153,8 @@ struct RouteBusRow: View {
     var body: some View {
         Button(action: onTap) {
             HStack(spacing: 8) {
-                plateChip
                 busRail
+                plateChip
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(alignment: .firstTextBaseline, spacing: 5) {
                         if let chip = typeChipText {
@@ -210,7 +209,8 @@ struct RouteBusRow: View {
             .foregroundStyle(followed ? Tokens.onAccent : Tokens.signFg)
             .lineLimit(1)
             .minimumScaleFactor(0.8)
-            .frame(width: RouteListMetrics.chipColumn, height: 26)
+            .padding(.horizontal, 6)
+            .frame(minWidth: 44, minHeight: 26)
             .background(followed ? Tokens.accent : (dimmed ? Tokens.passed : Tokens.sign),
                         in: RoundedRectangle(cornerRadius: 5, style: .continuous))
             .opacity(stale ? 0.55 : 1)
@@ -258,7 +258,6 @@ struct RouteForkHeadRow: View {
     var body: some View {
         Button(action: onToggle) {
             HStack(spacing: 8) {
-                Color.clear.frame(width: RouteListMetrics.chipColumn)
                 RouteDashedRail()
                 Text((open ? "▾ " : "▸ ") + label)
                     .font(.system(size: 13, weight: .semibold))
@@ -289,7 +288,6 @@ struct RouteForkBranchRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Color.clear.frame(width: RouteListMetrics.chipColumn)
             Rectangle()
                 .fill(Tokens.fg.opacity(0.35))
                 .frame(width: 3)
