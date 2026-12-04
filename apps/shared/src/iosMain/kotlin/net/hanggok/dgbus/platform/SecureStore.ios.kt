@@ -25,7 +25,6 @@ import platform.CoreFoundation.kCFBooleanTrue
 import platform.CoreFoundation.kCFStringEncodingUTF8
 import platform.CoreFoundation.kCFTypeDictionaryKeyCallBacks
 import platform.CoreFoundation.kCFTypeDictionaryValueCallBacks
-import platform.CoreFoundation.__CFData
 import platform.Foundation.NSUserDefaults
 import platform.Security.SecItemAdd
 import platform.Security.SecItemCopyMatching
@@ -64,7 +63,7 @@ actual class SecureStore actual constructor(deps: PlatformDeps) {
         val status = SecItemCopyMatching(query, result.ptr)
         CFRelease(query)
         if (status != errSecSuccess) return@memScoped null
-        val data: CFDataRef = result.value?.reinterpret<__CFData>() ?: return@memScoped null
+        val data: CFDataRef = result.value?.reinterpret() ?: return@memScoped null
         try {
             val length = CFDataGetLength(data).toInt()
             if (length == 0) "" else CFDataGetBytePtr(data)?.readBytes(length)?.decodeToString()
