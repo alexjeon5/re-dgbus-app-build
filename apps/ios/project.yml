@@ -1,0 +1,68 @@
+name: DgbusApp
+options:
+  bundleIdPrefix: net.hanggok
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+  generateEmptyDirectories: false
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    DEVELOPMENT_TEAM: ""
+    NAVER_MAP_CLIENT_ID: ""
+packages:
+  NMapsMap:
+    # Naver's official SwiftPM distribution of the Maps SDK. Minimum 3.21.0 reads NMFNcpKeyId from Info.plist.
+    url: https://github.com/navermaps/SPM-NMapsMap
+    from: 3.21.0
+targets:
+  DgbusApp:
+    type: application
+    platform: iOS
+    sources:
+      - path: DgbusApp
+        excludes: [Info.plist, DgbusApp.entitlements]
+      - path: DgbusShared
+    # Real shared core: set DGBUS_SHARED, uncomment the framework (built by apps/shared) and drop Core/FakeBackend use.
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: net.hanggok.dgbus
+        PRODUCT_NAME: DgbusApp
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: DgbusApp/Info.plist
+        CODE_SIGN_ENTITLEMENTS: DgbusApp/DgbusApp.entitlements
+        # SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DGBUS_SHARED"
+        # FRAMEWORK_SEARCH_PATHS: "$(PROJECT_DIR)/Frameworks"
+    dependencies:
+      - package: NMapsMap
+      - target: DgbusWidget
+        embed: true
+        codeSign: false
+      # - framework: Frameworks/Shared.xcframework
+  DgbusWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: DgbusWidget
+        excludes: [Info.plist, DgbusWidget.entitlements]
+      - path: DgbusShared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: net.hanggok.dgbus.widget
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: DgbusWidget/Info.plist
+        CODE_SIGN_ENTITLEMENTS: DgbusWidget/DgbusWidget.entitlements
+        SKIP_INSTALL: YES
+schemes:
+  DgbusApp:
+    build:
+      targets:
+        DgbusApp: all
+    run:
+      config: Debug
+    archive:
+      config: Release
