@@ -503,7 +503,9 @@ enum FakeData {
                     BusLineUi(gapText: "7정거장 전", text: "칠곡운암역 · 14분", lowFloor: false, vehicleNo: "7318"),
                 ],
                 trackIndex: 4,
-                trackLength: 6
+                trackLength: 6,
+                followVehicleId: "v1",
+                reverseDir: "1"
             )
         }
 

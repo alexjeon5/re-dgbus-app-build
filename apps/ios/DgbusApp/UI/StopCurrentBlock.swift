@@ -64,16 +64,38 @@ struct StopCurrentBlock: View {
     let block: CurRouteBlockUi
     let showVehicleNo: Bool
     let onTapRoute: (() -> Void)?
+    let onFollow: (String) -> Void
+    let onReverse: (String) -> Void
 
     var body: some View {
-        if let onTapRoute {
-            Button(action: onTapRoute) {
+        VStack(alignment: .leading, spacing: 8) {
+            if let onTapRoute {
+                Button(action: onTapRoute) {
+                    cardContent
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("노선도 보기")
+            } else {
                 cardContent
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("노선도 보기")
-        } else {
-            cardContent
+            if block.followVehicleId != nil || block.reverseDir != nil {
+                actions
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(Tokens.bg2, in: RoundedRectangle(cornerRadius: Tokens.radiusBlock, style: .continuous))
+    }
+
+    private var actions: some View {
+        HStack(spacing: 8) {
+            if let id = block.followVehicleId {
+                StopActionButton(title: "이 버스 따라가기", primary: true) { onFollow(id) }
+            }
+            if let dir = block.reverseDir {
+                StopActionButton(title: "반대 방향", primary: false) { onReverse(dir) }
+            }
+            Spacer(minLength: 0)
         }
     }
 
@@ -94,9 +116,7 @@ struct StopCurrentBlock: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(Tokens.bg2, in: RoundedRectangle(cornerRadius: Tokens.radiusBlock, style: .continuous))
-        .contentShape(RoundedRectangle(cornerRadius: Tokens.radiusBlock, style: .continuous))
+        .contentShape(Rectangle())
     }
 
     private func busRow(_ bus: BusLineUi, first: Bool) -> some View {
@@ -126,6 +146,33 @@ struct StopCurrentBlock: View {
                     .fixedSize()
             }
         }
+    }
+}
+
+/// Outlined action button of the stop screen (web `.sr-act`): 36pt look, 44pt touch target.
+struct StopActionButton: View {
+    let title: String
+    let primary: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 13, weight: primary ? .semibold : .regular))
+                .foregroundStyle(primary ? Tokens.bg : Tokens.fg)
+                .lineLimit(1)
+                .padding(.horizontal, 16)
+                .frame(height: 36)
+                .background(primary ? Tokens.fg : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .stroke(primary ? Tokens.fg : Tokens.line, lineWidth: 1)
+                )
+                .frame(minHeight: Tokens.touch)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 

@@ -3,6 +3,7 @@ package net.hanggok.dgbus.android
 import net.hanggok.dgbus.android.nav.Dest
 import net.hanggok.dgbus.android.nav.NavState
 import net.hanggok.dgbus.android.nav.Pane
+import net.hanggok.dgbus.android.nav.stopRouteContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -263,5 +264,31 @@ class NavStateTest {
                 fromRecreation = false,
             ),
         )
+    }
+
+    @Test
+    fun aStopOpenedFromARouteKnowsThatRoute() {
+        val a = Dest.Route("a")
+        val b = Dest.Route("b", "401")
+        assertEquals(a, stopRouteContext(listOf(a, Dest.Stop("s1")), "s1"))
+        // stop after stop on the tablet: still the route below them
+        assertEquals(a, stopRouteContext(listOf(a, Dest.Stop("s1"), Dest.Stop("s2")), "s2"))
+        assertEquals(b, stopRouteContext(listOf(a, Dest.Stop("s1"), b, Dest.Stop("s2")), "s2"))
+    }
+
+    @Test
+    fun aStopFromSearchOrTheMapHasNoRouteContext() {
+        assertNull(stopRouteContext(listOf(Dest.Stop("s1")), "s1"))
+        assertNull(stopRouteContext(listOf(Dest.Route("a"), Dest.Search, Dest.Stop("s1")), "s1"))
+        assertNull(stopRouteContext(listOf(Dest.Route("a")), "s1"))
+    }
+
+    @Test
+    fun popToClosesTheStopsAboveTheRoute() {
+        val route = Dest.Route("a")
+        val s = NavState(listOf(Dest.Route("z"), route, Dest.Stop("s1"), Dest.Stop("s2")))
+        assertEquals(listOf<Dest>(Dest.Route("z"), route), s.popTo(route).stack)
+        assertEquals(s, s.popTo(Dest.Route("nope")))
+        assertEquals(s, s.popTo(Dest.Stop("s2")))
     }
 }

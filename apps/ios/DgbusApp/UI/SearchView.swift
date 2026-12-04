@@ -194,11 +194,11 @@ private struct SearchContent: View {
     private func routeGroupRows(_ group: SearchRouteGroup) -> some View {
         if let first = group.branches.first {
             if group.branches.count == 1 {
-                routeHitRow(first, title: routeEndsText(first), subtitle: singleRouteSubtitle(first))
+                routeHitRow([first], title: routeEndsText(first), subtitle: singleRouteSubtitle(first))
             } else {
                 let countNote = "가지노선 \(group.branches.count)개 전체"
                 let sub = first.typeLabel.isEmpty ? countNote : "\(first.typeLabel) · \(countNote)"
-                routeHitRow(first, title: routeEndsText(first), subtitle: sub)
+                routeHitRow(group.branches, title: routeEndsText(first), subtitle: sub)
 
                 ForEach(group.branches) { branch in
                     RowDivider()
@@ -208,9 +208,11 @@ private struct SearchContent: View {
         }
     }
 
-    private func routeHitRow(_ hit: RouteHit, title: String, subtitle: String) -> some View {
-        Button {
-            openRoute(hit)
+    /// One branch opens directly; a head row of several branches opens the route with all of them (web).
+    private func routeHitRow(_ hits: [RouteHit], title: String, subtitle: String) -> some View {
+        let hit = hits[0]
+        return Button {
+            openRoute(hits)
         } label: {
             HStack(spacing: 10) {
                 RouteSign(no: hit.routeNo, region: hit.region, express: hit.express)
@@ -388,11 +390,11 @@ private struct SearchContent: View {
                 groups[hit.routeNo]?.append(hit)
             }
         }
-        if let exact = groups[query]?.first {
+        if let exact = groups[query], !exact.isEmpty {
             openRoute(exact)
             return true
         }
-        if order.count == 1, stops.isEmpty, let only = order.first.flatMap({ groups[$0]?.first }) {
+        if order.count == 1, stops.isEmpty, let only = order.first.flatMap({ groups[$0] }), !only.isEmpty {
             openRoute(only)
             return true
         }
@@ -406,10 +408,18 @@ private struct SearchContent: View {
     // MARK: navigation
 
     private func openRoute(_ hit: RouteHit) {
+        openRoute([hit])
+    }
+
+    /// Several branches open as one route with the branch chips (shared `RouteStore` takes comma-joined ids).
+    private func openRoute(_ hits: [RouteHit]) {
+        guard let first = hits.first else { return }
         debounceTask?.cancel()
         pendingSubmitQuery = nil
-        recents.send(.pushRecent(.route(routeNo: hit.routeNo, routeId: hit.id, routeTCd: hit.routeTCd)))
-        router.push(.route(hit.id, routeNo: hit.routeNo))
+        var seen = Set<String>()
+        let id = hits.map(\.id).filter { seen.insert($0).inserted }.joined(separator: ",")
+        recents.send(.pushRecent(.route(routeNo: first.routeNo, routeId: id, routeTCd: first.routeTCd)))
+        router.push(.route(id, routeNo: first.routeNo))
         router.showSearch = false
     }
 

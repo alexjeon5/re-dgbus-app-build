@@ -3,10 +3,13 @@ package net.hanggok.dgbus.android
 import androidx.compose.ui.unit.dp
 import net.hanggok.dgbus.android.ui.NoticeActions
 import net.hanggok.dgbus.android.ui.noticeIsWide
+import net.hanggok.dgbus.android.ui.noticeToShow
 import net.hanggok.dgbus.android.ui.noticeTopOffset
+import net.hanggok.dgbus.store.Notice
 import net.hanggok.dgbus.store.NoticeKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -28,6 +31,15 @@ class NoticeHostTest {
         assertFalse(noticeIsWide(NoticeKind.Toast))
         assertFalse(noticeIsWide(NoticeKind.Status))
         assertFalse(noticeIsWide(NoticeKind.Update))
+    }
+
+    @Test
+    fun theRidePromptIsLeftToTheRouteScreenCard() {
+        val prompt = Notice(NoticeKind.Prompt, "ride-prompt", "401 · 1234 에 타셨나요?")
+        val alert = Notice(NoticeKind.Alert, "ride-alert", "다음 정류장에서 내리세요")
+        assertNull(noticeToShow(prompt))
+        assertEquals(alert, noticeToShow(alert))
+        assertNull(noticeToShow(null))
     }
 
     @Test

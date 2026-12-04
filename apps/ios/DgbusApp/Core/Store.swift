@@ -35,6 +35,8 @@ enum StoreIntent {
     case rideFix(lat: Double, lng: Double, accuracy: Double?)
     case rideTick
     case rideAccept, rideDismiss, rideConfirm, rideChangeTarget
+    /// Manual start on the followed bus (follow bar "탑승하기"): straight to picking the drop-off stop.
+    case rideStart(vehicleId: String)
     case rideEnd(message: String?)
     case ridePick(String)
     // notices / recents (Store<NoticeUi?> / Store<[RecentUi]>)

@@ -34,6 +34,33 @@ internal const val RIDE_TRACK_DOTS = 5
 /** Second line of the background notification: the stop to get off at (title is [RIDE_ALERT_TITLE]). */
 internal fun rideAlertSub(s: RideUiState): String? = s.targetName?.takeIf { it.isNotBlank() }
 
+/** Text of the ongoing "riding" notification: title and one line. */
+internal data class RideProgress(val title: String, val text: String)
+
+/**
+ * What the foreground service notification says: the stop to get off at, and how far it is
+ * ("{N}정거장 · 다음 {stop}"); while picking, a prompt to choose.
+ */
+internal fun rideProgress(s: RideUiState): RideProgress = when (s.phase) {
+    RidePhase.Riding -> RideProgress(
+        title = s.targetName?.takeIf { it.isNotBlank() }?.let { "${it}에서 내리기" } ?: "${s.routeNo} 탑승 중",
+        text = listOfNotNull(
+            rideLeftText(s.stopsLeft).takeIf { it.isNotEmpty() },
+            s.nextStopName?.takeIf { it.isNotBlank() }?.let { "다음 $it" },
+        ).joinToString(" · "),
+    )
+    else -> RideProgress(title = "${s.routeNo} 탑승 중", text = "내릴 정류장을 골라 주세요")
+}
+
+/** The one-stop-before alert starts when [cur] is alerting and [prev] was not alerting for the same target. */
+internal fun rideAlertFires(prev: RideUiState?, cur: RideUiState): Boolean {
+    if (cur.phase != RidePhase.Riding || !cur.vibrate) return false
+    return !(prev != null && prev.phase == RidePhase.Riding && prev.vibrate && prev.targetBsId == cur.targetBsId)
+}
+
+/** The ride is over for the session (back to no ride, or only a boarding prompt). */
+internal fun rideSessionEnded(s: RideUiState): Boolean = s.phase == RidePhase.Idle || s.phase == RidePhase.Prompt
+
 /**
  * Whether the alert should also go out as a system notification: only while the app is not in
  * the foreground, and only once per alert (the controller keeps `vibrate` set until the target changes).
@@ -108,6 +135,11 @@ internal fun vibrateRideAlert(context: Context): Boolean = runCatching {
 internal fun hasNotificationPermission(context: Context): Boolean =
     Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
         context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+/** The foreground location service (and the session feeding the ride) needs a granted location permission. */
+internal fun hasLocationPermission(context: Context): Boolean =
+    context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+        context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
 /** Keeps the screen on while [enabled] (ride mode), via the activity window flag. */
 @Composable

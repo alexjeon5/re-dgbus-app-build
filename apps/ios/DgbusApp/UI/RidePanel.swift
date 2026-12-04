@@ -346,69 +346,11 @@ enum RideAlertFeedback {
     }
 }
 
-// MARK: - Passive location observer for route/ride updates
+// MARK: - Location fix for route/ride updates (published by `LocationModel`)
 
 struct RouteLocationFix: Equatable {
     let lat: Double
     let lng: Double
     let accuracy: Double?
     let timestamp: TimeInterval
-}
-
-/// Observes CoreLocation fixes when already authorized (never prompts on its own, since
-/// `MapLayer`'s `LocationModel` owns the permission prompt). Keeps `RouteView` decoupled
-/// from whether `RootView` injects `LocationModel` as an environment object.
-final class RouteLocationTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
-    @Published var fix: RouteLocationFix?
-    @Published var lost = false
-    private let manager = CLLocationManager()
-    private var active = false
-
-    override init() {
-        super.init()
-        manager.delegate = self
-        manager.desiredAccuracy = kCLLocationAccuracyNearestTenMeters
-    }
-
-    deinit {
-        manager.stopUpdatingLocation()
-    }
-
-    func start() {
-        active = true
-        syncAuthorization()
-    }
-
-    func stop() {
-        active = false
-        manager.stopUpdatingLocation()
-    }
-
-    private func syncAuthorization() {
-        switch manager.authorizationStatus {
-        case .authorizedWhenInUse, .authorizedAlways:
-            lost = false
-            if active { manager.startUpdatingLocation() }
-        case .denied, .restricted:
-            lost = true
-            manager.stopUpdatingLocation()
-        default:
-            manager.stopUpdatingLocation()
-        }
-    }
-
-    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
-        syncAuthorization()
-    }
-
-    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard let loc = locations.last else { return }
-        let acc = loc.horizontalAccuracy >= 0 ? loc.horizontalAccuracy : nil
-        fix = RouteLocationFix(
-            lat: loc.coordinate.latitude,
-            lng: loc.coordinate.longitude,
-            accuracy: acc,
-            timestamp: loc.timestamp.timeIntervalSince1970
-        )
-    }
 }

@@ -21,6 +21,9 @@ import net.hanggok.dgbus.store.Favorite
 import net.hanggok.dgbus.store.FavoriteKind
 import net.hanggok.dgbus.store.StopUiState
 import net.hanggok.dgbus.store.TimeCellUi
+import net.hanggok.dgbus.android.screens.stop.BlockAction
+import net.hanggok.dgbus.android.screens.stop.BlockButton
+import net.hanggok.dgbus.android.screens.stop.blockButtons
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -169,5 +172,26 @@ class StopScreenLogicTest {
         assertFalse(isStopFavorite(items, "401"))
         val stars = starStopsOf(items)
         assertEquals(listOf("7001"), stars.map { it.bsId })
+    }
+
+    @Test
+    fun blockButtonsFollowPrimaryThenReverse() {
+        val base = CurRouteBlockUi("401 · 범물동 방면", emptyList(), null, 5)
+        assertEquals(
+            listOf(
+                BlockButton(BlockAction.Follow, "이 버스 따라가기", primary = true),
+                BlockButton(BlockAction.Reverse, "반대 방향", primary = false),
+            ),
+            blockButtons(base.copy(followVehicleId = "v1", reverseDir = "1")),
+        )
+    }
+
+    @Test
+    fun noBusOnTheMapMeansNoFollowButtonAndCircularMeansNoReverse() {
+        val base = CurRouteBlockUi("401 · 범물동 방면", emptyList(), null, 5)
+        assertEquals(listOf(BlockAction.Reverse), blockButtons(base.copy(reverseDir = "0")).map { it.action })
+        assertEquals(listOf(BlockAction.Follow), blockButtons(base.copy(followVehicleId = "v1")).map { it.action })
+        assertTrue(blockButtons(base).isEmpty())
+        assertTrue(blockButtons(base.copy(followVehicleId = "", reverseDir = "")).isEmpty())
     }
 }

@@ -54,11 +54,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import net.hanggok.dgbus.android.nav.LocalDgbus
 import net.hanggok.dgbus.android.screens.search.SEARCH_MAX_LENGTH
+import net.hanggok.dgbus.android.screens.search.RouteOpen
 import net.hanggok.dgbus.android.screens.search.SearchRow
 import net.hanggok.dgbus.android.screens.search.SubmitTarget
 import net.hanggok.dgbus.android.screens.search.recentOfRoute
 import net.hanggok.dgbus.android.screens.search.recentOfStop
 import net.hanggok.dgbus.android.screens.search.recentRows
+import net.hanggok.dgbus.android.screens.search.routeOpenOf
 import net.hanggok.dgbus.android.screens.search.searchRows
 import net.hanggok.dgbus.android.screens.search.submitTarget
 import net.hanggok.dgbus.android.screens.stop.signRegion
@@ -113,10 +115,14 @@ fun SearchScreen(
         if (typed) searchRows(state, auto) else recentRows(recentItems)
     }
 
-    fun openRoute(hit: SearchHit) {
+    fun openRoute(open: RouteOpen) {
         keyboard?.hide()
-        recents.push(recentOfRoute(hit))
-        onOpenRoute(hit.id, routeNoFromHit(hit))
+        recents.push(recentOfRoute(open))
+        onOpenRoute(open.routeId, open.routeNo.takeIf { it.isNotBlank() })
+    }
+
+    fun openBranches(branches: List<SearchHit>) {
+        routeOpenOf(branches)?.let(::openRoute)
     }
 
     fun openStop(hit: SearchHit) {
@@ -140,7 +146,7 @@ fun SearchScreen(
         if (q.isEmpty()) return
         scope.launch {
             when (val target = submitTarget(store.submitNow(q))) {
-                is SubmitTarget.Route -> openRoute(target.hit)
+                is SubmitTarget.Route -> openRoute(target.open)
                 is SubmitTarget.Stop -> openStop(target.hit)
                 SubmitTarget.None -> {
                     auto = false
@@ -248,12 +254,12 @@ fun SearchScreen(
                     is SearchRow.Group -> RouteGroupRow(
                         row = row,
                         favorite = favItems.any { it.routeNo == row.routeNo && it.kind == net.hanggok.dgbus.store.FavoriteKind.Route },
-                        onClick = { openRoute(row.primary) },
+                        onClick = { openBranches(row.branches) },
                         onToggleFavorite = {
                             favorites.toggleRoute(row.routeNo, row.primary.id, row.primary.routeTCd.orEmpty(), null)
                         },
                     )
-                    is SearchRow.Branch -> BranchRow(row.label, onClick = { openRoute(row.hit) })
+                    is SearchRow.Branch -> BranchRow(row.label, onClick = { openBranches(listOf(row.hit)) })
                     is SearchRow.Stop -> Column {
                         StopRowItem(name = row.hit.title, subtitle = row.sub, onClick = { openStop(row.hit) })
                         HorizontalDivider(thickness = 0.5.dp, color = colors.line, modifier = Modifier.padding(horizontal = 16.dp))

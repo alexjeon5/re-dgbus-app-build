@@ -79,6 +79,12 @@ fun NoticeActionHandler(key: String, handler: (action: String) -> Unit) {
     }
 }
 
+/** Key of the ride prompt notice (shared `RideController`); the route screen draws its own prompt card for it. */
+internal const val RIDE_PROMPT_NOTICE_KEY = "ride-prompt"
+
+/** The notice the bar draws: the ride prompt is left to the route screen's own card. */
+internal fun noticeToShow(n: Notice?): Notice? = n?.takeIf { it.key != RIDE_PROMPT_NOTICE_KEY }
+
 /** Notice bar width cap (web `.notice` max-width). */
 private val NOTICE_MAX_WIDTH = 420.dp
 
@@ -118,7 +124,7 @@ fun NoticeHost(
         }
     }
 
-    val n = current ?: return
+    val n = noticeToShow(current) ?: return
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val phone = maxWidth <= PHONE_MAX_WIDTH
         val statusBar = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()

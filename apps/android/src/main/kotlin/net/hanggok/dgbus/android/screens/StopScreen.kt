@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import net.hanggok.dgbus.android.nav.LocalDgbus
 import net.hanggok.dgbus.android.screens.stop.ArrivalRowView
+import net.hanggok.dgbus.android.screens.stop.BlockAction
 import net.hanggok.dgbus.android.screens.stop.CurrentRouteBlock
 import net.hanggok.dgbus.android.screens.stop.StopFoot
 import net.hanggok.dgbus.android.screens.stop.StopHeader
@@ -60,6 +61,10 @@ fun StopScreen(
     onBack: (() -> Unit)? = null,
     onOpenStop: ((bsId: String) -> Unit)? = null,
     previousLabel: String? = null,
+    /** Close the stop and follow this vehicle on the route screen; null when the stop was not opened from a route. */
+    onFollowBus: ((vehicleId: String) -> Unit)? = null,
+    /** Close the stop and show the other direction of the route around this stop. */
+    onReverseDir: ((dir: String) -> Unit)? = null,
 ) {
     val state by store.state.collectAsStateWithLifecycle()
     val favItems by favorites.items.collectAsStateWithLifecycle()
@@ -134,6 +139,12 @@ fun StopScreen(
                         block = item.block,
                         showVno = layers.showVno,
                         onClick = onBack,
+                        onAction = { action ->
+                            when (action) {
+                                BlockAction.Follow -> item.block.followVehicleId?.let { onFollowBus?.invoke(it) }
+                                BlockAction.Reverse -> item.block.reverseDir?.let { onReverseDir?.invoke(it) }
+                            }
+                        },
                     )
                     is StopItem.ListHead -> StopListHead(item.label, showNext = layers.showNextBus)
                     is StopItem.Group -> {

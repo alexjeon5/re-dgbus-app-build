@@ -23,10 +23,11 @@ private struct RouteContent: View {
     @EnvironmentObject private var favorites: Store<[Favorite]>
     @EnvironmentObject private var layers: Store<MapLayersUi>
     @EnvironmentObject private var mapModel: MapSceneModel
+    @EnvironmentObject private var location: LocationModel
     @ObservedObject var store: Store<RouteUiState>
     @ObservedObject var rideStore: Store<RideUiState>
 
-    @StateObject private var locationTracker = RouteLocationTracker()
+    @State private var observingLocation = false
     @State private var localDir: String?
     @State private var fitted = false
     @State private var requestedNotifAuth = false
@@ -188,7 +189,10 @@ private struct RouteContent: View {
                 store.send(.followVehicle(store.state.followedId == id ? nil : id))
             }
             routeMotion = env.backend.motionRoute(routeId: routeId)
-            locationTracker.start()
+            if !observingLocation {
+                observingLocation = true
+                location.beginObserving()
+            }
             publish()
             recordRecentIfReady()
         }
@@ -204,19 +208,28 @@ private struct RouteContent: View {
         }
         .onChange(of: rideStore.state.phase, initial: true) { _, phase in
             UIApplication.shared.isIdleTimerDisabled = (phase == .riding)
+            let active = (phase == .pick || phase == .riding)
+            location.setRideBackground(active)
+            if !active { WidgetSync.endRide(routeId: routeId) }
+        }
+        .onChange(of: rideStore.state) { _, ride in
+            if ride.phase == .riding {
+                WidgetSync.trackRide(ride, routeId: store.state.routeId.isEmpty ? routeId : store.state.routeId,
+                                     region: store.state.region, express: store.state.express)
+            }
         }
         .onChange(of: rideStore.state.vibrate) { oldVal, newVal in
             if !oldVal && newVal {
                 RideAlertFeedback.fire(targetName: rideStore.state.targetName)
             }
         }
-        .onChange(of: locationTracker.fix) { _, fix in
+        .onChange(of: location.fix) { _, fix in
             guard let fix else { return }
             store.send(.meMoved(lat: fix.lat, lng: fix.lng, accuracy: fix.accuracy))
             rideStore.send(.rideFix(lat: fix.lat, lng: fix.lng, accuracy: fix.accuracy))
         }
-        .onChange(of: locationTracker.lost) { _, lost in
-            if lost { store.send(.meLost) }
+        .onChange(of: location.denied) { _, denied in
+            if denied { store.send(.meLost) }
         }
         .task {
             while !Task.isCancelled {
@@ -227,7 +240,12 @@ private struct RouteContent: View {
         }
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
-            locationTracker.stop()
+            if observingLocation {
+                observingLocation = false
+                location.endObserving()
+            }
+            location.setRideBackground(false)
+            WidgetSync.endRide(routeId: routeId)
             let curId = mapModel.route?.routeId
             guard curId == store.state.routeId || curId == routeId else { return }
             mapModel.route = nil
@@ -522,8 +540,9 @@ private struct RouteContent: View {
     // MARK: - Actions & side effects
 
     private func startRideTapped() {
+        guard let id = store.state.followedId, !id.isEmpty else { return }
         requestNotifAuthOnce()
-        rideStore.send(.rideAccept)
+        rideStore.send(.rideStart(vehicleId: id))
     }
 
     private func acceptRidePrompt() {

@@ -38,7 +38,9 @@ import kotlinx.coroutines.delay
 import net.hanggok.dgbus.android.location.LocationHub
 import net.hanggok.dgbus.android.nav.LocalDgbus
 import net.hanggok.dgbus.android.nav.RideNotifier
+import net.hanggok.dgbus.android.nav.StopFocus
 import net.hanggok.dgbus.android.ride.KeepScreenOn
+import net.hanggok.dgbus.android.ride.RideSession
 import net.hanggok.dgbus.android.ride.RIDE_ALERT_TITLE
 import net.hanggok.dgbus.android.ride.hasNotificationPermission
 import net.hanggok.dgbus.android.ride.needsNotificationPermission
@@ -93,6 +95,11 @@ fun RouteScreen(
     store: net.hanggok.dgbus.store.RouteStore,
     onOpenStop: (String) -> Unit,
     onBack: (() -> Unit)? = null,
+    /** Takes a hold on the route store for the ride session (so it keeps updating after the screen is gone) and returns how to let it go. */
+    holdStore: () -> (() -> Unit) = { {} },
+    /** A stop to scroll to and centre on (from the stop screen's "반대 방향"); null when there is none. */
+    focusStop: StopFocus? = null,
+    onFocusConsumed: () -> Unit = {},
 ) {
     val dgbus = LocalDgbus.current
     val context = LocalContext.current
@@ -108,6 +115,10 @@ fun RouteScreen(
     val ride by rc.state.collectAsStateWithLifecycle()
     val latestRide by rememberUpdatedState(ride)
     val riding = ride.phase == RidePhase.Riding
+    // While a ride session runs it feeds fixes and ticks into the controller (also with the screen gone or off).
+    val session by RideSession.current.collectAsStateWithLifecycle()
+    val sessionFeeds by rememberUpdatedState(session?.rc === rc)
+    val latestHold by rememberUpdatedState(holdStore)
 
     DisposableEffect(riding) {
         LocationHub.acquire(context, highAccuracy = riding)
@@ -116,12 +127,18 @@ fun RouteScreen(
     LaunchedEffect(fix) {
         val f = fix
         store.updateMe(f?.lat, f?.lng)
-        if (f != null) rc.onFix(f.lat, f.lng, f.accM, f.atMs)
+        if (f != null && !sessionFeeds) rc.onFix(f.lat, f.lng, f.accM, f.atMs)
     }
     LaunchedEffect(rc) {
         while (true) {
             delay(1_000)
-            rc.tick(System.currentTimeMillis())
+            if (!sessionFeeds) rc.tick(System.currentTimeMillis())
+        }
+    }
+    // Picking a stop or riding: the session (GPS, ticks, store, foreground service) takes over from the screen.
+    LaunchedEffect(rc, ride.phase) {
+        if (ride.phase == RidePhase.Pick || ride.phase == RidePhase.Riding) {
+            RideSession.begin(context, store, rc) { latestHold() }
         }
     }
     LaunchedEffect(ride.phase, ride.vehicleId) {
@@ -136,7 +153,8 @@ fun RouteScreen(
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(ride.vibrate, ride.phase) {
         val s = ride
-        if (s.phase == RidePhase.Riding && s.vibrate) {
+        // With a session running, it already vibrated and notified.
+        if (s.phase == RidePhase.Riding && s.vibrate && !sessionFeeds) {
             vibrateRideAlert(context)
             if (shouldNotifyRide(s, lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))) {
                 RideNotifier.notify(context, RIDE_ALERT_TITLE, rideAlertSub(s))
@@ -145,11 +163,14 @@ fun RouteScreen(
     }
     KeepScreenOn(riding)
     val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
-    val acceptRide = {
-        rc.accept()
+    val askNotifications = {
         if (needsNotificationPermission(Build.VERSION.SDK_INT, hasNotificationPermission(context))) {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
+    }
+    val acceptRide = {
+        rc.accept()
+        askNotifications()
     }
 
     // ---- follow camera ----
@@ -228,6 +249,21 @@ fun RouteScreen(
         listState.scrollToItem(leading + autoScrollIndex(latestState.rows))
     }
 
+    // "반대 방향" from the stop screen: show the stop in the new direction, in the list and on the map.
+    val latestLeading by rememberUpdatedState(leading)
+    LaunchedEffect(focusStop, rows.isNotEmpty()) {
+        val f = focusStop ?: return@LaunchedEffect
+        val at = latestState.rows.indexOfFirst { it is RouteListRowUi.Stop && it.stop.bsId == f.bsId }
+        if (at < 0) return@LaunchedEffect
+        scrolledFor = dirKey to latestState.followedId
+        listState.scrollToItem(latestLeading + at)
+        if (f.lat != null && f.lng != null) {
+            delay(320)
+            scene.focus(f.lat, f.lng)
+        }
+        onFocusConsumed()
+    }
+
     val mode = when (ride.phase) {
         RidePhase.Idle -> RideMode.None
         RidePhase.Prompt -> RideMode.Prompt
@@ -275,8 +311,12 @@ fun RouteScreen(
                         bar = bar,
                         state = state,
                         refollow = refollow,
-                        // RideController has no manual start (RD2); the button appears once it does.
-                        onRide = null,
+                        onRide = {
+                            state.followedId?.let { id ->
+                                rc.start(id)
+                                askNotifications()
+                            }
+                        },
                         onStop = { store.follow(null) },
                         onRefollow = { camFollowing = true; releasedAt = null },
                     )

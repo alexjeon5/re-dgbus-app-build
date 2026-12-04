@@ -24,14 +24,29 @@ object LocationHub {
     val fix: StateFlow<Fix?> = _fix.asStateFlow()
 
     private var holders = 0
+    private var high = false
     private var client: com.google.android.gms.location.FusedLocationProviderClient? = null
     private var callback: LocationCallback? = null
 
-    @SuppressLint("MissingPermission")
+    /**
+     * Starts (or keeps) the updates. Whoever asks for [highAccuracy] while updates run at balanced
+     * accuracy upgrades them; the upgrade lasts until the last holder lets go.
+     */
     @Synchronized
     fun acquire(context: Context, highAccuracy: Boolean = false) {
         holders += 1
-        if (callback != null) return
+        if (callback != null) {
+            if (highAccuracy && !high) {
+                stopUpdates()
+                startUpdates(context, high = true)
+            }
+            return
+        }
+        startUpdates(context, highAccuracy)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startUpdates(context: Context, high: Boolean) {
         runCatching {
             val c = LocationServices.getFusedLocationProviderClient(context.applicationContext)
             val cb = object : LocationCallback() {
@@ -40,22 +55,26 @@ object LocationHub {
                     _fix.value = Fix(l.latitude, l.longitude, if (l.hasAccuracy()) l.accuracy.toDouble() else null, System.currentTimeMillis())
                 }
             }
-            val prio = if (highAccuracy) Priority.PRIORITY_HIGH_ACCURACY else Priority.PRIORITY_BALANCED_POWER_ACCURACY
-            val req = LocationRequest.Builder(prio, if (highAccuracy) 2_000L else 5_000L).build()
+            val prio = if (high) Priority.PRIORITY_HIGH_ACCURACY else Priority.PRIORITY_BALANCED_POWER_ACCURACY
+            val req = LocationRequest.Builder(prio, if (high) 2_000L else 5_000L).build()
             c.requestLocationUpdates(req, cb, Looper.getMainLooper())
             client = c
             callback = cb
+            this.high = high
         }
+    }
+
+    private fun stopUpdates() {
+        callback?.let { cb -> runCatching { client?.removeLocationUpdates(cb) } }
+        callback = null
+        client = null
+        high = false
     }
 
     @Synchronized
     fun release() {
         holders = (holders - 1).coerceAtLeast(0)
-        if (holders == 0) {
-            callback?.let { cb -> runCatching { client?.removeLocationUpdates(cb) } }
-            callback = null
-            client = null
-        }
+        if (holders == 0) stopUpdates()
     }
 
     /** Test / manual injection. */

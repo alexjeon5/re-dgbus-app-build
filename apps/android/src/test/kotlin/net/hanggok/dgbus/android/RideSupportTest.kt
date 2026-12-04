@@ -17,6 +17,10 @@ import net.hanggok.dgbus.store.RideUiState
 import net.hanggok.dgbus.store.RouteStopUi
 import net.hanggok.dgbus.store.StopRef
 import net.hanggok.dgbus.store.VehicleUi
+import net.hanggok.dgbus.android.ride.RideProgress
+import net.hanggok.dgbus.android.ride.rideProgress
+import net.hanggok.dgbus.android.ride.rideAlertFires
+import net.hanggok.dgbus.android.ride.rideSessionEnded
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -114,5 +118,39 @@ class RideSupportTest {
         assertEquals("1234 · 정차 중", rideBusLine(s, bus(0.0)))
         assertEquals("1234", rideBusLine(s, bus(20.0, PositionBasis.StopLevel)))
         assertEquals("1234", rideBusLine(s, null))
+    }
+
+    @Test
+    fun progressNotificationNamesTheTargetAndTheDistance() {
+        val s = ride(next = 3, target = 8).copy(stopsLeft = 6, nextStopName = "정류장3")
+        assertEquals(RideProgress("정류장8에서 내리기", "6정거장 · 다음 정류장3"), rideProgress(s))
+        assertEquals("다음 정류장 · 다음 정류장7", rideProgress(s.copy(stopsLeft = 1, nextStopName = "정류장7")).text)
+        assertEquals("6정거장", rideProgress(s.copy(nextStopName = null)).text)
+    }
+
+    @Test
+    fun progressNotificationWhilePickingAsksForAStop() {
+        val p = rideProgress(ride(phase = RidePhase.Pick, target = null))
+        assertEquals(RideProgress("급행1 탑승 중", "내릴 정류장을 골라 주세요"), p)
+    }
+
+    @Test
+    fun alertFiresOncePerTarget() {
+        val quiet = ride(vibrate = false)
+        val alert = ride(alerted = true, vibrate = true)
+        assertTrue(rideAlertFires(null, alert))
+        assertTrue(rideAlertFires(quiet, alert))
+        assertFalse(rideAlertFires(alert, alert.copy(nextIndex = 8)))
+        assertTrue(rideAlertFires(alert, ride(target = 10, alerted = true, vibrate = true)))
+        assertFalse(rideAlertFires(quiet, alert.copy(phase = RidePhase.Pick)))
+        assertFalse(rideAlertFires(null, quiet))
+    }
+
+    @Test
+    fun theSessionEndsWhenTheRideIsOverOrOnlyPrompted() {
+        assertFalse(rideSessionEnded(ride(phase = RidePhase.Pick)))
+        assertFalse(rideSessionEnded(ride(phase = RidePhase.Riding)))
+        assertTrue(rideSessionEnded(ride(phase = RidePhase.Idle)))
+        assertTrue(rideSessionEnded(ride(phase = RidePhase.Prompt)))
     }
 }

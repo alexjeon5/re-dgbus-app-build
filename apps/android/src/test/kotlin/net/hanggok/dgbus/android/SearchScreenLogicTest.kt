@@ -1,10 +1,12 @@
 package net.hanggok.dgbus.android
 
 import net.hanggok.dgbus.Region
+import net.hanggok.dgbus.android.screens.search.RouteOpen
 import net.hanggok.dgbus.android.screens.search.SearchRow
 import net.hanggok.dgbus.android.screens.search.SubmitTarget
 import net.hanggok.dgbus.android.screens.search.primaryBranch
 import net.hanggok.dgbus.android.screens.search.recentRows
+import net.hanggok.dgbus.android.screens.search.routeOpenOf
 import net.hanggok.dgbus.android.screens.search.routeSub
 import net.hanggok.dgbus.android.screens.search.searchRows
 import net.hanggok.dgbus.android.screens.search.stopSub
@@ -92,12 +94,36 @@ class SearchScreenLogicTest {
     }
 
     @Test
-    fun submitOpensThePrimaryBranchOrTheStop() {
+    fun submitOpensTheWholeLineOrTheStop() {
         val branches = listOf(route("1", "401", "덕곡방면"), route("2", "401", ""))
-        assertEquals(SubmitTarget.Route(branches[1]), submitTarget(SearchAction.OpenRoute(branches)))
+        assertEquals(SubmitTarget.Route(RouteOpen("1,2", "401", "3")), submitTarget(SearchAction.OpenRoute(branches)))
+        assertEquals(SubmitTarget.Route(RouteOpen("1", "401", "3")), submitTarget(SearchAction.OpenRoute(branches.take(1))))
         val s = stop("s", "반월당")
         assertEquals(SubmitTarget.Stop(s), submitTarget(SearchAction.OpenStop(s)))
         assertEquals(SubmitTarget.None, submitTarget(SearchAction.Results))
         assertEquals(SubmitTarget.None, submitTarget(SearchAction.OpenRoute(emptyList())))
+    }
+
+    @Test
+    fun severalBranchesOpenTogetherOneBranchOpensDirectly() {
+        val branches = listOf(route("1", "401", "덕곡방면"), route("2", "401", ""), route("2", "401", ""))
+        assertEquals(RouteOpen("1,2", "401", "3"), routeOpenOf(branches))
+        assertEquals(RouteOpen("2", "401", "3"), routeOpenOf(branches.subList(1, 2)))
+        assertNull(routeOpenOf(emptyList()))
+    }
+
+    @Test
+    fun aGroupRowKeepsAllItsBranchesForTheWholeLineTap() {
+        val routes = listOf(route("1", "401", "덕곡방면"), route("2", "401", ""), route("3", "5"))
+        val groups = searchRows(SearchUiState(query = "4", routes = routes), auto = true).filterIsInstance<SearchRow.Group>()
+        assertEquals(listOf("1", "2"), groups[0].branches.map { it.id })
+        assertEquals(RouteOpen("1,2", "401", "3"), routeOpenOf(groups[0].branches))
+        assertEquals(RouteOpen("3", "5", "3"), routeOpenOf(groups[1].branches))
+    }
+
+    @Test
+    fun aBranchRowOpensOnlyItsOwnRoute() {
+        val hit = route("2", "401", "범물방면")
+        assertEquals(RouteOpen("2", "401", "3"), routeOpenOf(listOf(hit)))
     }
 }

@@ -109,7 +109,9 @@ private struct StopContent: View {
                         StopCurrentBlock(
                             block: block,
                             showVehicleNo: layers.state[.showVno],
-                            onTapRoute: router.wide ? nil : { router.closeStop() }
+                            onTapRoute: router.wide ? nil : { router.closeStop() },
+                            onFollow: followVehicle,
+                            onReverse: reverseDirection
                         )
                         .padding(.horizontal, 16)
                         .padding(.bottom, 6)
@@ -141,6 +143,25 @@ private struct StopContent: View {
         .onChange(of: store.state.arrivals) { _, new in
             WidgetSync.refreshApproaches(new, stopId: effectiveBsId)
         }
+    }
+
+    // MARK: - Current-route actions
+
+    /// "이 버스 따라가기": back to the route screen, then follow that bus.
+    private func followVehicle(_ vehicleId: String) {
+        guard let rid = routeContextId else { return }
+        router.closeStop()
+        env.backend.routeStore(routeId: rid).send(.followVehicle(vehicleId))
+    }
+
+    /// "반대 방향": back to the route screen, switch direction, focus this stop on the map.
+    private func reverseDirection(_ dir: String) {
+        guard let rid = routeContextId else { return }
+        let lat = store.state.lat
+        let lng = store.state.lng
+        router.closeStop()
+        env.backend.routeStore(routeId: rid).send(.setDir(dir))
+        if let lat, let lng { router.focusMap(lat: lat, lng: lng, zoom: 17) }
     }
 
     // MARK: - Header

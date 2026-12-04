@@ -22,7 +22,7 @@ internal sealed interface SearchRow {
     }
 
     /** Head of a route number: the primary branch, and how many branches the number has. */
-    data class Group(val routeNo: String, val primary: SearchHit, val count: Int) : SearchRow {
+    data class Group(val routeNo: String, val primary: SearchHit, val count: Int, val branches: List<SearchHit> = listOf(primary)) : SearchRow {
         override val key get() = "r:$routeNo"
         val title: String get() = routeTitle(primary)
         val sub: String get() = routeSub(primary, count)
@@ -73,6 +73,19 @@ internal fun stopSub(hit: SearchHit): String? =
 internal fun primaryBranch(branches: List<SearchHit>): SearchHit? =
     branches.firstOrNull { it.branchLabel.isBlank() } ?: branches.firstOrNull()
 
+/** What a route tap opens: [routeId] holds every branch id (comma-separated) when the number has several, like the web's whole-line view. */
+internal data class RouteOpen(val routeId: String, val routeNo: String, val routeTCd: String?)
+
+/**
+ * A route number with one branch opens that route; with several it opens all of them together (the route
+ * screen then offers the branches as chips), as the web does for a group. A branch row opens just its own.
+ */
+internal fun routeOpenOf(branches: List<SearchHit>): RouteOpen? {
+    val distinct = branches.distinctBy { it.id }
+    val first = (if (distinct.size > 1) distinct.first() else primaryBranch(distinct)) ?: return null
+    return RouteOpen(distinct.joinToString(",") { it.id }, first.title, first.routeTCd)
+}
+
 /**
  * Rows for the typed query. [auto] is the autocomplete mode (number heads only, no branch rows),
  * after a submit the branches of a number are listed under its head.
@@ -92,7 +105,7 @@ internal fun searchRows(state: SearchUiState, auto: Boolean): List<SearchRow> {
         out += SearchRow.Header("노선")
         for (g in groups) {
             val primary = primaryBranch(g.branches) ?: continue
-            out += SearchRow.Group(g.routeNo, primary, g.branches.size)
+            out += SearchRow.Group(g.routeNo, primary, g.branches.size, g.branches)
             if (!auto && g.branches.size > 1) g.branches.forEach { out += SearchRow.Branch(it) }
         }
     }
@@ -109,19 +122,19 @@ internal fun recentRows(items: List<RecentItem>): List<SearchRow> =
     if (items.isEmpty()) emptyList()
     else listOf<SearchRow>(SearchRow.Header("최근 검색", action = "모두 지우기")) + items.map { SearchRow.Recent(it) }
 
-internal fun recentOfRoute(hit: SearchHit): RecentItem.Route = RecentItem.Route(hit.title, hit.id, hit.routeTCd)
+internal fun recentOfRoute(open: RouteOpen): RecentItem.Route = RecentItem.Route(open.routeNo, open.routeId, open.routeTCd)
 
 internal fun recentOfStop(hit: SearchHit): RecentItem.Stop = RecentItem.Stop(hit.id, hit.title)
 
 /** What a submit does on screen. */
 internal sealed interface SubmitTarget {
-    data class Route(val hit: SearchHit) : SubmitTarget
+    data class Route(val open: RouteOpen) : SubmitTarget
     data class Stop(val hit: SearchHit) : SubmitTarget
     data object None : SubmitTarget
 }
 
 internal fun submitTarget(action: SearchAction): SubmitTarget = when (action) {
-    is SearchAction.OpenRoute -> primaryBranch(action.branches)?.let { SubmitTarget.Route(it) } ?: SubmitTarget.None
+    is SearchAction.OpenRoute -> routeOpenOf(action.branches)?.let { SubmitTarget.Route(it) } ?: SubmitTarget.None
     is SearchAction.OpenStop -> SubmitTarget.Stop(action.hit)
     SearchAction.Results -> SubmitTarget.None
 }

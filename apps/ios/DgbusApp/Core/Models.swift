@@ -359,6 +359,10 @@ struct CurRouteBlockUi: Equatable {
     let buses: [BusLineUi]
     let trackIndex: Int?
     let trackLength: Int
+    /// First arrival's bus when it is on the route map -> "이 버스 따라가기".
+    var followVehicleId: String? = nil
+    /// Direction to switch to -> "반대 방향"; nil on a circular route (no button).
+    var reverseDir: String? = nil
 }
 
 struct RouteHit: Identifiable, Equatable {

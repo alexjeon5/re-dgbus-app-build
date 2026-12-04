@@ -566,7 +566,9 @@ internal class StopRowsBuilder(
             BusLineUi(gap, text, if (isEnded) null else a.lowFloor, if (isEnded) null else a.vhcNo2)
         }.ifEmpty { listOf(BusLineUi(if (allEnded) "운행종료" else "도착 예정 없음", "", null, null)) }
         val trackIndex = firstP?.let { floor(it - (target - ARR_TRACK_SPAN)).toInt().coerceIn(-1, ARR_TRACK_SPAN) }
-        return CurRouteBlockUi("${route.routeNo} · ${directionLabel(r)}", buses, trackIndex, ARR_TRACK_SPAN)
+        val followId = r.arrivals.firstOrNull()?.let { findVehicle(route, it)?.id }
+        val reverse = if (route.circular) null else if ((route.dir ?: activeDir ?: "0") == "0") "1" else "0"
+        return CurRouteBlockUi("${route.routeNo} · ${directionLabel(r)}", buses, trackIndex, ARR_TRACK_SPAN, followId, reverse)
     }
 
     private fun findVehicle(route: RouteUiState, a: StopArrival): VehicleUi? {

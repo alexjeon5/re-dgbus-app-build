@@ -20,6 +20,8 @@
 	<key>NMFNcpKeyId</key><string>$(NAVER_MAP_CLIENT_ID)</string>
 	<key>NSLocationWhenInUseUsageDescription</key><string>내 주변 정류장과 버스를 보여주려고 위치를 써.</string>
 	<key>NSSupportsLiveActivities</key><true/>
+	<key>UIBackgroundModes</key>
+	<array><string>location</string></array>
 	<key>UILaunchScreen</key><dict/>
 	<key>UIApplicationSceneManifest</key>
 	<dict><key>UIApplicationSupportsMultipleScenes</key><false/></dict>

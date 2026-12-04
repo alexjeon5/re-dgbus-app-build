@@ -609,7 +609,9 @@ enum SharedMapping {
             title: b.title,
             buses: b.buses.map { map($0) },
             trackIndex: b.trackIndex?.intValue,
-            trackLength: Int(b.trackLength)
+            trackLength: Int(b.trackLength),
+            followVehicleId: b.followVehicleId,
+            reverseDir: b.reverseDir
         )
     }
 

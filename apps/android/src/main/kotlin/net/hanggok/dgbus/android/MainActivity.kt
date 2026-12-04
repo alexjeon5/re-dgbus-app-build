@@ -18,6 +18,7 @@ import kotlinx.coroutines.launch
 import net.hanggok.dgbus.auth.AuthState
 import net.hanggok.dgbus.android.nav.DeepLinkInbox
 import net.hanggok.dgbus.android.nav.parseDeepLink
+import net.hanggok.dgbus.android.ride.RideSession
 import net.hanggok.dgbus.android.ui.DgTheme
 import net.hanggok.dgbus.android.ui.isDarkTheme
 
@@ -44,10 +45,12 @@ class MainActivity : ComponentActivity() {
         lifecycle.addObserver(
             object : DefaultLifecycleObserver {
                 override fun onStart(owner: LifecycleOwner) {
+                    RideSession.appVisible = true
                     dgbus.onForeground()
                 }
 
                 override fun onStop(owner: LifecycleOwner) {
+                    RideSession.appVisible = false
                     dgbus.onBackground()
                 }
             },

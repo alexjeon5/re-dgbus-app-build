@@ -330,7 +330,16 @@ data class StopUiState(
 )
 
 /** Current-route block of the stop screen (opened from a route). */
-data class CurRouteBlockUi(val title: String, val buses: List<BusLineUi>, val trackIndex: Int?, val trackLength: Int)
+data class CurRouteBlockUi(
+    val title: String,
+    val buses: List<BusLineUi>,
+    val trackIndex: Int?,
+    val trackLength: Int,
+    /** Vehicle id of the first arrival's bus when it is on the route map ("이 버스 따라가기"), else null. */
+    val followVehicleId: String? = null,
+    /** Direction to switch to for "반대 방향"; null on a circular route (no button). */
+    val reverseDir: String? = null,
+)
 
 /** One bus line of an arrival row: "{N정거장 전/곧 도착} {bus-at stop · 저상 · note}". */
 data class BusLineUi(val gapText: String, val text: String, val lowFloor: Boolean?, val vehicleNo: String?)

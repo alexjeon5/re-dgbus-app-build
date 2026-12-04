@@ -8,6 +8,25 @@ const val TWO_PANE_MIN_WIDTH_DP: Float = 1000f
 /** One-shot request to center the home map on coordinates (e.g., from a stop search hit). */
 data class MapFocus(val lat: Double, val lng: Double, val seq: Int)
 
+/** A stop of a route to scroll to and centre on once the route screen shows the right direction. */
+data class StopFocus(val routeId: String, val bsId: String, val lat: Double?, val lng: Double?, val seq: Int)
+
+/**
+ * The route screen a stop was opened from: the nearest route below it in the stack, looking past other stops
+ * (stop after stop on the tablet) but not past a search or settings screen. Null when it was opened from elsewhere.
+ */
+fun stopRouteContext(stack: List<Dest>, stopId: String): Dest.Route? {
+    var i = stack.lastIndexOf(Dest.Stop(stopId)) - 1
+    while (i >= 0) {
+        when (val d = stack[i]) {
+            is Dest.Route -> return d
+            is Dest.Stop -> i -= 1
+            else -> return null
+        }
+    }
+    return null
+}
+
 sealed interface Dest {
     data class Route(val id: String, val routeNo: String? = null) : Dest
     data class Stop(val id: String) : Dest
@@ -114,6 +133,12 @@ data class NavState(val stack: List<Dest> = emptyList()) {
 
     fun pop(): NavState =
         if (stack.isEmpty()) this else copy(stack = stack.dropLast(1))
+
+    /** Drops everything above the topmost [dest]; unchanged when it is not in the stack. */
+    fun popTo(dest: Dest): NavState {
+        val index = stack.lastIndexOf(dest)
+        return if (index < 0 || index == stack.lastIndex) this else copy(stack = stack.subList(0, index + 1))
+    }
 
     fun remove(dest: Dest): NavState {
         val index = stack.lastIndexOf(dest)

@@ -278,10 +278,14 @@ final class FakeBackend: DgbusBackend {
                     ))
                     cont.yield(current)
                 }
-            case .rideAccept:
+            case .rideAccept, .rideStart:
                 if current.phase == .prompt || current.phase == .idle {
                     current.phase = .pick
-                    current.vehicleId = "v1"
+                    if case .rideStart(let vid) = intent, !vid.isEmpty {
+                        current.vehicleId = vid
+                    } else {
+                        current.vehicleId = "v1"
+                    }
                     current.routeNo = route.routeNo
                     current.vehicleLabel = "4102"
                     current.stops = route.stops

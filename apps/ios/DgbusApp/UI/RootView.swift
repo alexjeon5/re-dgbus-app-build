@@ -61,6 +61,7 @@ struct RootView: View {
             .onChange(of: router.stack) { _, _ in snap = defaultSnap }
         }
         .environmentObject(mapModel)
+        .environmentObject(location)
         .background(Tokens.bg)
         .sheet(isPresented: $router.showSearch) { SearchView() }
         .sheet(isPresented: $router.showSettings) { SettingsView() }

@@ -20,6 +20,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.platform.LocalContext
@@ -49,6 +50,7 @@ import net.hanggok.dgbus.android.nav.DeepLinkInbox
 import net.hanggok.dgbus.android.nav.Dest
 import net.hanggok.dgbus.android.nav.LocalDgbus
 import net.hanggok.dgbus.android.nav.oneShotLocation
+import net.hanggok.dgbus.android.nav.stopRouteContext
 import net.hanggok.dgbus.android.ui.LocalNoticeActions
 import net.hanggok.dgbus.android.ui.NoticeActions
 import net.hanggok.dgbus.android.ui.NoticeHost
@@ -314,6 +316,7 @@ private fun RouteDestination(
     onBack: (() -> Unit)?,
 ) {
     val routeStore = remember(vm, routeId) { vm.routeStore(routeId, routeNo) }
+    val focus by vm.routeFocus.collectAsStateWithLifecycle()
     LifecycleStartEffect(vm, routeId) {
         vm.acquireRoute(routeId, routeNo)
         onStopOrDispose {
@@ -324,6 +327,13 @@ private fun RouteDestination(
         store = routeStore,
         onOpenStop = onOpenStop,
         onBack = onBack,
+        holdStore = {
+            vm.acquireRoute(routeId, routeNo)
+            val release: () -> Unit = { vm.releaseRoute(routeId) }
+            release
+        },
+        focusStop = focus?.takeIf { it.routeId == routeId },
+        onFocusConsumed = { focus?.let { vm.clearRouteFocus(it.seq) } },
     )
 }
 
@@ -342,11 +352,35 @@ private fun StopDestination(
             vm.releaseStop(bsId)
         }
     }
+    // The route screen this stop was opened from gives it the "current route" block; its store stays live meanwhile.
+    val navState by vm.nav.collectAsStateWithLifecycle()
+    val routeDest = remember(navState.stack, bsId) { stopRouteContext(navState.stack, bsId) }
+    val routeStore = remember(vm, routeDest?.id) { routeDest?.let { vm.routeStore(it.id, it.routeNo) } }
+    LifecycleStartEffect(vm, routeDest?.id) {
+        routeDest?.let { vm.acquireRoute(it.id, it.routeNo) }
+        onStopOrDispose {
+            routeDest?.let { vm.releaseRoute(it.id) }
+        }
+    }
+    DisposableEffect(stopStore, routeStore) {
+        stopStore.setRouteContext(routeStore)
+        onDispose { stopStore.setRouteContext(null) }
+    }
     StopScreen(
         store = stopStore,
         favorites = favorites,
         onOpenRoute = onOpenRoute,
         onBack = onBack,
+        onFollowBus = if (routeDest == null || routeStore == null) null else { vehicleId ->
+            vm.popTo(routeDest)
+            routeStore.follow(vehicleId)
+        },
+        onReverseDir = if (routeDest == null || routeStore == null) null else { dir ->
+            vm.popTo(routeDest)
+            routeStore.setDir(dir)
+            val s = stopStore.state.value
+            vm.focusRouteStop(routeDest.id, bsId, s.lat, s.lng)
+        },
     )
 }
 

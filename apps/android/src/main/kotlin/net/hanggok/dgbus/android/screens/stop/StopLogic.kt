@@ -126,6 +126,17 @@ internal fun busLineText(line: BusLineUi, showVno: Boolean): String =
 
 internal fun BusLineUi.isEmpty(): Boolean = gapText.isBlank() && text.isBlank()
 
+/** The two buttons under the current-route block. */
+internal enum class BlockAction { Follow, Reverse }
+
+internal data class BlockButton(val action: BlockAction, val label: String, val primary: Boolean)
+
+/** "이 버스 따라가기" (primary) when the first arrival's bus is on the route map, "반대 방향" unless the route is circular. */
+internal fun blockButtons(block: CurRouteBlockUi): List<BlockButton> = buildList {
+    if (!block.followVehicleId.isNullOrEmpty()) add(BlockButton(BlockAction.Follow, "이 버스 따라가기", primary = true))
+    if (!block.reverseDir.isNullOrEmpty()) add(BlockButton(BlockAction.Reverse, "반대 방향", primary = false))
+}
+
 /** Label of the back chip: the caller's label, else the route number the stop was opened from. */
 internal fun crumbLabel(explicit: String?, block: CurRouteBlockUi?): String? =
     explicit?.takeIf { it.isNotBlank() }

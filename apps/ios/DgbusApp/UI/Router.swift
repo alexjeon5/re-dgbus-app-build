@@ -73,6 +73,9 @@ final class Router: ObservableObject {
         guard url.scheme == "dgbus", let host = url.host else { return }
         let id = url.lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !id.isEmpty, id != "/" else { return }
+        // A link opened while the search / settings sheet is up must land on the map screens.
+        showSearch = false
+        showSettings = false
         switch host {
         case "route":
             let queryRouteNo = URLComponents(url: url, resolvingAgainstBaseURL: false)?

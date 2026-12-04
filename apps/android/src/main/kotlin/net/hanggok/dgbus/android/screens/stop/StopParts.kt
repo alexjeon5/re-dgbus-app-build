@@ -45,6 +45,7 @@ import net.hanggok.dgbus.store.ArrivalGroupUi
 import net.hanggok.dgbus.store.ArrivalRowUi
 import net.hanggok.dgbus.store.BusLineUi
 import net.hanggok.dgbus.store.CatalogStopUi
+import net.hanggok.dgbus.android.screens.route.PillButton
 import net.hanggok.dgbus.store.CurRouteBlockUi
 import net.hanggok.dgbus.store.TimeCellUi
 
@@ -191,6 +192,7 @@ internal fun CurrentRouteBlock(
     block: CurRouteBlockUi,
     showVno: Boolean,
     onClick: (() -> Unit)?,
+    onAction: (BlockAction) -> Unit = {},
 ) {
     val colors = Dg.colors
     Column(
@@ -213,6 +215,14 @@ internal fun CurrentRouteBlock(
         )
         block.buses.forEach { bus -> BlockBus(bus, showVno) }
         trackBus(block.trackIndex, block.trackLength)?.let { TrackLine(it, block.trackLength) }
+        val buttons = blockButtons(block)
+        if (buttons.isNotEmpty()) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                buttons.forEach { b ->
+                    PillButton(b.label, primary = b.primary, modifier = Modifier.weight(1f), onClick = { onAction(b.action) })
+                }
+            }
+        }
     }
 }
 

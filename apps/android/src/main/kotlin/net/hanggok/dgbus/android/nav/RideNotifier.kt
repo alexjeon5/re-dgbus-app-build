@@ -19,6 +19,11 @@ import net.hanggok.dgbus.android.R
 object RideNotifier {
     const val CHANNEL_ID = "ride"
     private const val NOTIFICATION_ID = 4101
+
+    /** The ongoing notification of the ride foreground service (low importance, no sound). */
+    const val PROGRESS_CHANNEL_ID = "ride_progress"
+    const val PROGRESS_NOTIFICATION_ID = 4102
+    private const val PROGRESS_CHANNEL_NAME = "탑승 진행"
     private const val CHANNEL_NAME = "하차 알림"
 
     /** Creates the channel (importance high so it pops up). Safe to call repeatedly. */
@@ -31,6 +36,51 @@ object RideNotifier {
                 enableVibration(true)
             },
         )
+    }
+
+    fun ensureProgressChannel(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        if (manager.getNotificationChannel(PROGRESS_CHANNEL_ID) != null) return
+        manager.createNotificationChannel(
+            NotificationChannel(PROGRESS_CHANNEL_ID, PROGRESS_CHANNEL_NAME, NotificationManager.IMPORTANCE_LOW),
+        )
+    }
+
+    /** The ongoing notification: next stop / stops left, tap opens the app, "종료" ends the ride. */
+    fun progressNotification(context: Context, title: String, text: String, endIntent: PendingIntent): android.app.Notification {
+        val app = context.applicationContext
+        ensureProgressChannel(app)
+        val open = PendingIntent.getActivity(
+            app,
+            0,
+            Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        return NotificationCompat.Builder(app, PROGRESS_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_bus)
+            .setContentTitle(title)
+            .apply { if (text.isNotEmpty()) setContentText(text) }
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .setContentIntent(open)
+            .addAction(0, "종료", endIntent)
+            .build()
+    }
+
+    /** Updates the ongoing notification in place; a no-op without the permission. */
+    @SuppressLint("MissingPermission")
+    fun updateProgress(context: Context, notification: android.app.Notification) {
+        val app = context.applicationContext
+        if (!canNotify(app)) return
+        try {
+            NotificationManagerCompat.from(app).notify(PROGRESS_NOTIFICATION_ID, notification)
+        } catch (_: SecurityException) {
+        }
     }
 
     /** Posting needs the runtime permission from Android 13; below that it is always granted. */
@@ -52,7 +102,7 @@ object RideNotifier {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val n = NotificationCompat.Builder(app, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_stat_bus)
             .setContentTitle(text)
             .apply { if (!sub.isNullOrEmpty()) setContentText(sub) }
             .setCategory(NotificationCompat.CATEGORY_ALARM)

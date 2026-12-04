@@ -12,6 +12,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import net.hanggok.dgbus.Dgbus
+import net.hanggok.dgbus.android.ride.RideSession
 import net.hanggok.dgbus.store.HomeStore
 import net.hanggok.dgbus.store.RouteStore
 import net.hanggok.dgbus.store.SearchAction
@@ -65,6 +66,30 @@ class NavViewModel(
         if (current.isHome) return false
         updateNav(current.pop())
         return true
+    }
+
+    /** Closes the stop screens above the route [dest]; the route screen shows again. */
+    fun popTo(dest: Dest): Boolean {
+        val current = _nav.value
+        val next = current.popTo(dest)
+        if (next == current) return false
+        updateNav(next)
+        return true
+    }
+
+    private var focusSeq = 0
+    private val _routeFocus = MutableStateFlow<StopFocus?>(null)
+
+    /** A stop the route screen should scroll to and centre on (stop screen "반대 방향"). */
+    val routeFocus: StateFlow<StopFocus?> = _routeFocus.asStateFlow()
+
+    fun focusRouteStop(routeId: String, bsId: String, lat: Double?, lng: Double?) {
+        focusSeq += 1
+        _routeFocus.value = StopFocus(routeId, bsId, lat, lng, focusSeq)
+    }
+
+    fun clearRouteFocus(seq: Int) {
+        if (_routeFocus.value?.seq == seq) _routeFocus.value = null
     }
 
     fun remove(dest: Dest): Boolean {
@@ -172,6 +197,8 @@ class NavViewModel(
         routeRegistry.clear()
         stopRegistry.clear()
         searchRegistry.clear()
+        // A ride in progress goes on without the screens: its route store keeps running on its own.
+        RideSession.onHostCleared()
     }
 
     private fun updateNav(next: NavState) {

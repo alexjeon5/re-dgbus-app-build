@@ -23,6 +23,10 @@ final class NaverAuthObserver: NSObject, ObservableObject, NMFAuthManagerDelegat
     override init() {
         super.init()
         NMFAuthManager.shared().delegate = self
+        if let key = Bundle.main.object(forInfoDictionaryKey: "NMFNcpKeyId") as? String,
+           key.trimmingCharacters(in: .whitespaces).isEmpty {
+            errorMessage = "NAVER_MAP_KEY_ID 가 설정되지 않았어요 (빌드 설정 확인)"
+        }
     }
 
     func reattach() {
@@ -38,9 +42,9 @@ final class NaverAuthObserver: NSObject, ObservableObject, NMFAuthManagerDelegat
                 self.errorMessage = nil
             case .unauthorized:
                 if let detail, !detail.isEmpty {
-                    self.errorMessage = "지도를 불러오지 못했어요 · 네이버 지도 인증 실패 (\(detail))"
+                    self.errorMessage = "네이버 지도 인증 실패: NCP 콘솔의 iOS 번들 ID 등록과 키를 확인하세요 (\(detail))"
                 } else {
-                    self.errorMessage = "지도를 불러오지 못했어요 · 네이버 지도 인증 실패"
+                    self.errorMessage = "네이버 지도 인증 실패: NCP 콘솔의 iOS 번들 ID 등록과 키를 확인하세요"
                 }
             default:
                 break
@@ -163,8 +167,14 @@ final class LocationModel: NSObject, ObservableObject, CLLocationManagerDelegate
     @Published var denied = false
     @Published var locating = false
     @Published var errorMessage: String?
+    /// Latest fix with accuracy and time (route screen `meMoved`, ride `rideFix`).
+    @Published var fix: RouteLocationFix?
     private let manager = CLLocationManager()
     private var wantsUpdates = false
+    /// Screens that only listen (route screen): they start updates when already allowed, never prompt.
+    private var observers = 0
+    /// Ride phases keep updates running while the app is in the background.
+    private var rideBackground = false
 
     override init() {
         super.init()
@@ -175,6 +185,12 @@ final class LocationModel: NSObject, ObservableObject, CLLocationManagerDelegate
     deinit {
         manager.stopUpdatingLocation()
     }
+
+    private var authorized: Bool {
+        manager.authorizationStatus == .authorizedWhenInUse || manager.authorizationStatus == .authorizedAlways
+    }
+
+    private var needsUpdates: Bool { wantsUpdates || observers > 0 || rideBackground }
 
     func request() {
         wantsUpdates = true
@@ -195,15 +211,40 @@ final class LocationModel: NSObject, ObservableObject, CLLocationManagerDelegate
     func stop() {
         wantsUpdates = false
         locating = false
-        manager.stopUpdatingLocation()
+        if !needsUpdates { manager.stopUpdatingLocation() }
+    }
+
+    /// Listen for fixes without prompting (balanced with `endObserving`).
+    func beginObserving() {
+        observers += 1
+        if authorized { manager.startUpdatingLocation() }
+    }
+
+    func endObserving() {
+        observers = max(0, observers - 1)
+        if !needsUpdates { manager.stopUpdatingLocation() }
+    }
+
+    /// Keep location updates alive in the background only while a ride is in the pick / riding phase.
+    func setRideBackground(_ on: Bool) {
+        guard rideBackground != on else { return }
+        rideBackground = on
+        manager.pausesLocationUpdatesAutomatically = !on
+        manager.allowsBackgroundLocationUpdates = on
+        manager.showsBackgroundLocationIndicator = on
+        if on {
+            if authorized { manager.startUpdatingLocation() }
+        } else if !needsUpdates {
+            manager.stopUpdatingLocation()
+        }
     }
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         switch manager.authorizationStatus {
         case .authorizedWhenInUse, .authorizedAlways:
             denied = false
-            if wantsUpdates {
-                locating = coordinate == nil
+            if needsUpdates {
+                locating = wantsUpdates && coordinate == nil
                 manager.startUpdatingLocation()
             }
         case .denied, .restricted:
@@ -217,7 +258,14 @@ final class LocationModel: NSObject, ObservableObject, CLLocationManagerDelegate
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        coordinate = locations.last?.coordinate
+        guard let loc = locations.last else { return }
+        coordinate = loc.coordinate
+        fix = RouteLocationFix(
+            lat: loc.coordinate.latitude,
+            lng: loc.coordinate.longitude,
+            accuracy: loc.horizontalAccuracy >= 0 ? loc.horizontalAccuracy : nil,
+            timestamp: loc.timestamp.timeIntervalSince1970
+        )
         locating = false
         errorMessage = nil
     }
@@ -318,6 +366,7 @@ struct NaverMapView: UIViewRepresentable {
             let bounds = NMGLatLngBounds(southWest: NMGLatLng(lat: fit.south, lng: fit.west),
                                          northEast: NMGLatLng(lat: fit.north, lng: fit.east))
             map.moveCamera(NMFCameraUpdate(fit: bounds, padding: 40))
+            Self.extraZoomStep(map, bounds: bounds, insets: eff)
         }
         c.scene = Coordinator.Scene(buses: buses, busStyle: busStyle, route: route, place: place,
                                     nearStops: nearStops, catalog: catalog, layers: layers,
@@ -326,6 +375,23 @@ struct NaverMapView: UIViewRepresentable {
                                     nearPinBsId: nearPinBsId, hoverBsId: hoverBsId)
         c.render()
         c.syncDisplayLinkState()
+    }
+
+    /// Web `fitArea`: `fit` can stop one zoom level short when the inset is lopsided (bottom sheet).
+    /// If the bounds still fit the free area after zooming in one step (pixel size doubles), do that.
+    private static func extraZoomStep(_ map: NMFMapView, bounds: NMGLatLngBounds, insets: ViewInsets) {
+        let size = map.bounds.size
+        let pad: Double = 40
+        let w = Double(size.width) - insets.left - insets.right - pad * 2
+        let h = Double(size.height) - insets.top - insets.bottom - pad * 2
+        guard w > 0, h > 0 else { return }
+        let projection = map.projection
+        let sw = projection.point(from: bounds.southWest)
+        let ne = projection.point(from: bounds.northEast)
+        guard abs(Double(ne.x - sw.x)) * 2 <= w, abs(Double(ne.y - sw.y)) * 2 <= h else { return }
+        let center = NMGLatLng(lat: (bounds.southWest.lat + bounds.northEast.lat) / 2,
+                               lng: (bounds.southWest.lng + bounds.northEast.lng) / 2)
+        map.moveCamera(NMFCameraUpdate(scrollTo: center, zoomTo: map.cameraPosition.zoom + 1))
     }
 
     final class Coordinator: NSObject, NMFMapViewCameraDelegate, NMFMapViewTouchDelegate {

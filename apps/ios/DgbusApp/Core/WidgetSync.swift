@@ -86,4 +86,50 @@ enum WidgetSync {
         }
         #endif
     }
+
+    // MARK: ride (drop-off) Live Activity
+
+    /// Marks ride activities so they never mix with the stop-arrival ones (`bsId` carries this prefix).
+    private static let ridePrefix = "ride:"
+
+    /// Starts or updates the drop-off Live Activity while riding (called on every ride state change).
+    static func trackRide(_ ride: RideUiState, routeId: String, region: Region, express: Bool) {
+        #if canImport(ActivityKit)
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        guard ride.phase == .riding, let target = ride.targetBsId, !target.isEmpty else { return }
+        let key = ridePrefix + target
+        let left = ride.stopsLeft
+        let minutesText: String
+        if let left, left <= 1 { minutesText = "곧 내려요" }
+        else if let left { minutesText = "\(left)정거장" }
+        else { minutesText = "탑승 중" }
+        let sub = ride.vehicleLabel.isEmpty ? "탑승 중" : "\(ride.vehicleLabel) 탑승 중"
+        let state = BusApproachAttributes.ContentState(minutesText: minutesText, stopsLeftText: sub)
+        let content = ActivityContent(state: state, staleDate: Date().addingTimeInterval(180))
+        let current = Activity<BusApproachAttributes>.activities.filter {
+            $0.attributes.routeId == routeId && $0.attributes.bsId.hasPrefix(ridePrefix)
+        }
+        if let live = current.first(where: { $0.attributes.bsId == key }) {
+            Task { await live.update(content) }
+            return
+        }
+        // The drop-off stop changed: replace the old activity.
+        for old in current { Task { await old.end(nil, dismissalPolicy: .immediate) } }
+        let attrs = BusApproachAttributes(routeId: routeId, bsId: key, routeNo: ride.routeNo,
+                                          regionRaw: region.rawValue, express: express,
+                                          stopName: ride.targetName ?? "")
+        _ = try? Activity.request(attributes: attrs, content: content)
+        #endif
+    }
+
+    /// Ends the ride Live Activity (ride ended, cancelled, or the route screen closed).
+    static func endRide(routeId: String) {
+        #if canImport(ActivityKit)
+        for live in Activity<BusApproachAttributes>.activities where
+            live.attributes.routeId == routeId && live.attributes.bsId.hasPrefix(ridePrefix)
+        {
+            Task { await live.end(nil, dismissalPolicy: .immediate) }
+        }
+        #endif
+    }
 }

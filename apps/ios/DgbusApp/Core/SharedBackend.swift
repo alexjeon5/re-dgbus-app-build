@@ -337,6 +337,8 @@ final class SharedBackend: DgbusBackend {
                     rc.tick(nowMs: SharedMapping.nowMs())
                 case .rideAccept:
                     rc.accept()
+                case .rideStart(let vehicleId):
+                    rc.start(vehicleId: vehicleId)
                 case .rideDismiss:
                     rc.dismiss()
                 case .ridePick(let bsId):
