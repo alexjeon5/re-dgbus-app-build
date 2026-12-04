@@ -5,6 +5,8 @@ import Foundation
 
 enum Region: String, Codable, Equatable {
     case daegu, gyeongsan, yeongcheon
+    /// The server sent no operator code (search hits, most stop arrivals): neutral sign.
+    case unknown
 }
 
 enum ConnectionState: Equatable {

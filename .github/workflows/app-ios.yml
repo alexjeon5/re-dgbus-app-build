@@ -35,6 +35,8 @@ jobs:
         working-directory: apps
         run: |
           chmod +x gradlew
+          # settings.gradle.kts includes :androidApp when apps/android exists; its plugin pins clash with the shared build and iOS does not need it.
+          rm -rf android
           ./gradlew :shared:assembleSharedReleaseXCFramework --no-daemon --console=plain
           mkdir -p ios/Frameworks
           rm -rf ios/Frameworks/Shared.xcframework

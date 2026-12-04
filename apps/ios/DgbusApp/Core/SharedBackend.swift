@@ -2,11 +2,9 @@
 import Foundation
 import Shared   // Shared.xcframework from apps/shared (Kotlin Multiplatform, SKIE)
 
-// Adapter over the shared module. NOT compiled in CI until Shared.xcframework exists.
-// TODO(integration): field names of the *UiState classes below follow apps/ARCHITECTURE.md's
-// description ("already-formatted, region-tagged view data"); align them with the real
-// generated Swift headers when the shared bundle lands.
-
+/// Adapter over the shared Kotlin module (`Dgbus`): talks to the real server.
+/// The shared stores hand out already formatted, region-tagged view data; this file only
+/// reshapes it into the UI models in Core/Models.swift.
 @MainActor
 final class SharedBackend: DgbusBackend {
     private let dgbus: Dgbus
@@ -20,10 +18,10 @@ final class SharedBackend: DgbusBackend {
         let d = Dgbus(config: DgbusConfig(baseUrl: "https://test.hanggok.net", protocolVersion: 2),
                       platform: PlatformDeps())
         dgbus = d
-        // SKIE exposes StateFlow as an AsyncSequence of its values.
         connection = Store(initial: .connecting, updates: Self.stream(d.connection) { Self.map($0) })
         auth = Store(initial: .notRequired, updates: Self.stream(d.auth.state) { Self.map($0) })
-        favorites = Store(initial: [], updates: Self.stream(d.favorites.items) { $0.map(Self.map) },
+        favorites = Store(initial: d.favorites.items.value.map { Self.map($0) },
+                          updates: Self.stream(d.favorites.items) { $0.map { Self.map($0) } },
                           send: { intent in
             switch intent {
             case .addFavorite(let f): d.favorites.add(f: Self.unmap(f))
@@ -32,20 +30,21 @@ final class SharedBackend: DgbusBackend {
             default: break
             }
         })
-        theme = Store(initial: .system, updates: Self.stream(d.settings.theme) { Self.map($0) },
+        theme = Store(initial: Self.map(d.settings.theme.value),
+                      updates: Self.stream(d.settings.theme) { Self.map($0) },
                       send: { intent in
             if case .setTheme(let p) = intent { d.settings.setTheme(t: Self.unmap(p)) }
         })
     }
 
     func homeStore() -> Store<HomeUiState> {
-        let s = dgbus.homeStore()
-        return Store(initial: HomeUiState(), updates: Self.stream(s.state) { Self.map($0) },
-                     start: { s.start() }, stop: { s.stop() },
+        let bridge = HomeBridge(dgbus: dgbus)
+        return Store(initial: HomeUiState(), updates: bridge.updates,
+                     start: { bridge.start() }, stop: { bridge.stop() },
                      send: { intent in
             switch intent {
-            case .location(let lat, let lng): s.onLocation(lat: lat, lng: lng)
-            case .mapMoved(let lat, let lng, let r): s.onMapMoved(lat: lat, lng: lng, r: r)
+            case .location(let lat, let lng): bridge.home.onLocation(lat: lat, lng: lng)
+            case .mapMoved(let lat, let lng, let r): bridge.home.onMapMoved(lat: lat, lng: lng, r: r)
             default: break
             }
         })
@@ -53,14 +52,14 @@ final class SharedBackend: DgbusBackend {
 
     func routeStore(routeId: String) -> Store<RouteUiState> {
         let s = dgbus.routeStore(routeId: routeId)
-        return Store(initial: RouteUiState(routeId: routeId), updates: Self.stream(s.state) { Self.map($0) },
+        return Store(initial: Self.map(s.state.value), updates: Self.stream(s.state) { Self.map($0) },
                      start: { s.start() }, stop: { s.stop() },
                      send: { if case .selectBranch(let b) = $0 { s.selectBranch(routeTCd: b) } })
     }
 
     func stopStore(bsId: String) -> Store<StopUiState> {
         let s = dgbus.stopStore(bsId: bsId)
-        return Store(initial: StopUiState(bsId: bsId), updates: Self.stream(s.state) { Self.map($0) },
+        return Store(initial: Self.map(s.state.value), updates: Self.stream(s.state) { Self.map($0) },
                      start: { s.start() }, stop: { s.stop() })
     }
 
@@ -71,20 +70,22 @@ final class SharedBackend: DgbusBackend {
     }
 
     func loginUrl() -> URL? { URL(string: dgbus.auth.loginUrl()) }
+
     func completeLogin(callbackUrl: String) async -> Bool {
-        // TODO(integration): ARCHITECTURE.md should declare completeLogin as @Throws or return Boolean; Kotlin Result is not inspectable from Swift
         do {
-            _ = try await dgbus.auth.completeLogin(callbackUrl: callbackUrl)
+            try await dgbus.auth.completeLogin(callbackUrl: callbackUrl)
             return true
         } catch {
             return false
         }
     }
-    func logout() async { try? await dgbus.auth.logout() }
+
+    func logout() async { await dgbus.auth.logout() }
 
     // MARK: bridging helpers
 
-    private static func stream<K: AsyncSequence, T>(_ flow: K, _ transform: @escaping (K.Element) -> T) -> AsyncStream<T> {
+    /// SKIE exposes a `StateFlow` as an `AsyncSequence` of its values.
+    static func stream<K: AsyncSequence, T>(_ flow: K, _ transform: @escaping (K.Element) -> T) -> AsyncStream<T> {
         AsyncStream { cont in
             let task = Task {
                 do { for try await v in flow { cont.yield(transform(v)) } } catch {}
@@ -94,8 +95,7 @@ final class SharedBackend: DgbusBackend {
         }
     }
 
-    // TODO(integration): fill in the field-by-field mapping once the Swift headers exist.
-    private static func map(_ s: Shared.ConnectionState) -> ConnectionState {
+    static func map(_ s: Shared.ConnectionState) -> ConnectionState {
         switch onEnum(of: s) {
         case .connecting: return .connecting
         case .live: return .live
@@ -104,7 +104,8 @@ final class SharedBackend: DgbusBackend {
         case .updateRequired: return .updateRequired
         }
     }
-    private static func map(_ s: Shared.AuthState) -> AuthState {
+
+    static func map(_ s: Shared.AuthState) -> AuthState {
         switch onEnum(of: s) {
         case .notRequired: return .notRequired
         case .needsLogin: return .needsLogin
@@ -112,8 +113,16 @@ final class SharedBackend: DgbusBackend {
         case .expired: return .expired
         }
     }
-    private static func map(_ s: Shared.ThemePref) -> ThemePref { ThemePref(rawValue: s.name.lowercased()) ?? .system }
-    private static func unmap(_ p: ThemePref) -> Shared.ThemePref {
+
+    static func map(_ s: Shared.ThemePref) -> ThemePref {
+        switch s {
+        case .system: return .system
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+
+    static func unmap(_ p: ThemePref) -> Shared.ThemePref {
         switch p {
         case .system: return .system
         case .light: return .light
@@ -121,120 +130,188 @@ final class SharedBackend: DgbusBackend {
         }
     }
 
-    // TODO(integration): verify field names against Shared.xcframework
-    private static func map(_ r: Shared.Region) -> Region {
-        Region(rawValue: r.name.lowercased()) ?? .daegu
-    }
-
-    private static func unmap(_ r: Region) -> Shared.Region {
+    static func map(_ r: Shared.Region) -> Region {
         switch r {
         case .daegu: return .daegu
         case .gyeongsan: return .gyeongsan
         case .yeongcheon: return .yeongcheon
+        case .unknown: return .unknown
         }
     }
 
-    // TODO(integration): verify field names against Shared.xcframework
-    private static func map(_ k: Shared.FavoriteKind) -> Favorite.Kind {
-        Favorite.Kind(rawValue: k.name.lowercased()) ?? .stop
-    }
-
-    private static func unmap(_ k: Favorite.Kind) -> Shared.FavoriteKind {
-        switch k {
-        case .stop: return .stop
-        case .route: return .route
+    static func unmap(_ r: Region) -> Shared.Region {
+        switch r {
+        case .daegu: return .daegu
+        case .gyeongsan: return .gyeongsan
+        case .yeongcheon: return .yeongcheon
+        case .unknown: return .unknown
         }
     }
 
-    // TODO(integration): verify field names against Shared.xcframework
-    private static func map(_ f: Shared.Favorite) -> Favorite {
-        Favorite(id: f.id, kind: map(f.kind), name: f.name, region: map(f.region), routeNo: f.routeNo)
+    static func map(_ f: Shared.Favorite) -> Favorite {
+        Favorite(id: f.id, kind: f.kind == .route ? .route : .stop, name: f.title,
+                 region: map(f.region), routeNo: f.subtitle)
     }
 
-    // TODO(integration): verify field names against Shared.xcframework
-    private static func unmap(_ f: Favorite) -> Shared.Favorite {
-        Shared.Favorite(id: f.id, kind: unmap(f.kind), name: f.name, region: unmap(f.region), routeNo: f.routeNo)
+    static func unmap(_ f: Favorite) -> Shared.Favorite {
+        Shared.Favorite(id: f.id, kind: f.kind == .route ? .route : .stop, title: f.name,
+                        subtitle: f.routeNo, region: unmap(f.region))
     }
 
-    // TODO(integration): verify field names against Shared.xcframework
-    private static func map(_ a: Shared.Arrival) -> Arrival {
-        Arrival(id: a.id, routeId: a.routeId, routeNo: a.routeNo, region: map(a.region),
-                express: a.express, lowFloor: a.lowFloor, destination: a.destination,
-                minutesText: a.minutesText, stopsLeftText: a.stopsLeftText, ended: a.ended)
+    static func map(_ a: Shared.ArrivalUi, bsId: String, index: Int) -> Arrival {
+        // An estimate from the stop position is never shown as an official arrival time.
+        let eta = (a.estimated && a.minutes != nil) ? "약 " + a.etaText : a.etaText
+        return Arrival(id: "\(bsId)-\(a.routeId ?? a.routeLabel)-\(index)",
+                       routeId: a.routeId ?? a.routeLabel, routeNo: a.routeLabel, region: map(a.region),
+                       express: a.express, lowFloor: a.lowFloor?.boolValue ?? false,
+                       destination: a.direction ?? "", minutesText: eta,
+                       stopsLeftText: a.stopsLeftText, ended: a.serviceEnded)
     }
 
-    // TODO(integration): verify field names against Shared.xcframework
-    private static func map(_ v: Shared.VehiclePos) -> VehiclePos {
-        VehiclePos(id: v.id, routeNo: v.routeNo, region: map(v.region),
-                   express: v.express, lowFloor: v.lowFloor, lat: v.lat, lng: v.lng)
+    static func map(_ v: Shared.VehicleUi) -> VehiclePos? {
+        guard let lat = v.lat?.doubleValue, let lng = v.lng?.doubleValue else { return nil }
+        return VehiclePos(id: v.id, routeNo: v.routeNo, region: map(v.region), express: v.express,
+                          lowFloor: v.lowFloor?.boolValue ?? false, lat: lat, lng: lng)
     }
 
-    // TODO(integration): verify field names against Shared.xcframework
-    private static func map(_ s: Shared.StopSummary) -> StopSummary {
-        StopSummary(id: s.id, name: s.name, region: map(s.region),
-                    lat: s.lat, lng: s.lng, distanceText: s.distanceText)
+    /// Nearby bus as a list row: distance instead of an arrival time.
+    static func nearbyRow(_ v: Shared.VehicleUi) -> Arrival {
+        let text: String
+        if let d = v.distM?.intValue {
+            text = d >= 1000 ? String(format: "%.1fkm", Double(d) / 1000) : "\(d)m"
+        } else {
+            text = "—"
+        }
+        return Arrival(id: "near-" + v.id, routeId: v.routeId ?? v.routeNo, routeNo: v.routeNo,
+                       region: map(v.region), express: v.express, lowFloor: v.lowFloor?.boolValue ?? false,
+                       destination: v.dirLabel ?? "", minutesText: text,
+                       stopsLeftText: v.approaching?.boolValue == true ? "접근 중" : "", ended: false)
     }
 
-    // TODO(integration): verify field names against Shared.xcframework
-    private static func map(_ b: Shared.Branch) -> Branch {
-        Branch(routeTCd: b.routeTCd, label: b.label)
-    }
-
-    // TODO(integration): verify field names against Shared.xcframework
-    private static func map(_ s: Shared.RouteStop) -> RouteStop {
-        RouteStop(id: s.id, seq: Int(s.seq), name: s.name, passed: s.passed, vehicleHere: s.vehicleHere)
-    }
-
-    // TODO(integration): verify field names against Shared.xcframework
-    private static func map(_ r: Shared.RouteHit) -> RouteHit {
-        RouteHit(id: r.id, routeNo: r.routeNo, region: map(r.region), express: r.express, title: r.title)
-    }
-
-    // TODO(integration): verify field names against Shared.xcframework
-    private static func map(_ s: Shared.HomeUiState) -> HomeUiState {
-        HomeUiState(
-            vehicles: s.vehicles.map(Self.map),
-            nearbyStops: s.nearbyStops.map(Self.map),
-            nearbyArrivals: s.nearbyArrivals.map(Self.map),
-            favoriteArrivals: s.favoriteArrivals.mapValues { $0.map(Self.map) },
-            loading: s.loading
-        )
-    }
-
-    // TODO(integration): verify field names against Shared.xcframework
-    private static func map(_ s: Shared.RouteUiState) -> RouteUiState {
-        RouteUiState(
+    static func map(_ s: Shared.RouteUiState) -> RouteUiState {
+        let first = s.vehicles.first
+        let dirKey = s.stops.keys.sorted().first
+        let stops: [RouteStop] = (dirKey.flatMap { s.stops[$0] } ?? []).compactMap { st in
+            guard let id = st.bsId else { return nil }
+            return RouteStop(id: id, seq: Int(st.seq), name: st.name, passed: false, vehicleHere: false)
+        }
+        return RouteUiState(
             routeId: s.routeId,
-            routeNo: s.routeNo,
-            region: map(s.region),
-            express: s.express,
-            title: s.title,
-            branches: s.branches.map(Self.map),
-            selectedBranch: s.selectedBranch,
-            stops: s.stops.map(Self.map),
-            vehicles: s.vehicles.map(Self.map),
-            loading: s.loading
+            routeNo: first?.routeNo ?? s.routeId,
+            region: first.map { map($0.region) } ?? .unknown,
+            express: first?.express ?? false,
+            title: first?.routeNo ?? s.routeId,
+            branches: [],
+            selectedBranch: s.routeTCd,
+            stops: stops,
+            vehicles: s.vehicles.compactMap { map($0) },
+            loading: s.mode == .starting
         )
     }
 
-    // TODO(integration): verify field names against Shared.xcframework
-    private static func map(_ s: Shared.StopUiState) -> StopUiState {
+    static func map(_ s: Shared.StopUiState) -> StopUiState {
         StopUiState(
             bsId: s.bsId,
-            name: s.name,
-            region: map(s.region),
-            arrivals: s.arrivals.map(Self.map),
-            loading: s.loading
+            name: s.name ?? "",
+            region: s.arrivals.first.map { map($0.region) } ?? .unknown,
+            arrivals: s.arrivals.enumerated().map { map($1, bsId: s.bsId, index: $0) },
+            loading: !s.loaded
         )
     }
 
-    // TODO(integration): verify field names against Shared.xcframework
-    private static func map(_ s: Shared.SearchUiState) -> SearchUiState {
+    static func map(_ s: Shared.SearchUiState) -> SearchUiState {
         SearchUiState(
             query: s.query,
-            routes: s.routes.map(Self.map),
-            stops: s.stops.map(Self.map)
+            routes: s.routes.map {
+                RouteHit(id: $0.id, routeNo: $0.title, region: map($0.region), express: $0.express,
+                         title: $0.subtitle ?? $0.title)
+            },
+            stops: s.stops.map {
+                StopSummary(id: $0.id, name: $0.title, region: map($0.region), lat: 0, lng: 0,
+                            distanceText: $0.subtitle ?? "")
+            }
         )
+    }
+}
+
+/// Home screen = the shared nearby/area vehicles + one `StopStore` per favorite stop
+/// (the shared `HomeStore` has no arrivals of its own).
+@MainActor
+private final class HomeBridge {
+    let home: Shared.HomeStore
+    private let dgbus: Dgbus
+    let updates: AsyncStream<HomeUiState>
+    private let cont: AsyncStream<HomeUiState>.Continuation
+    private var current = HomeUiState()
+    private var homeTask: Task<Void, Never>?
+    private var favTask: Task<Void, Never>?
+    private var stopStores: [String: Shared.StopStore] = [:]   // favorite id -> store
+    private var stopTasks: [String: Task<Void, Never>] = [:]
+
+    init(dgbus: Dgbus) {
+        self.dgbus = dgbus
+        home = dgbus.homeStore()
+        let made = AsyncStream<HomeUiState>.makeStream()
+        updates = made.stream
+        cont = made.continuation
+    }
+
+    func start() {
+        home.start()
+        homeTask?.cancel()
+        homeTask = Task { [weak self] in
+            guard let flow = self?.home.state else { return }
+            for await s in flow {
+                guard let self else { return }
+                self.current.vehicles = s.vehicles.compactMap { SharedBackend.map($0) }
+                self.current.nearbyArrivals = s.vehicles.map { SharedBackend.nearbyRow($0) }
+                self.current.loading = s.mode == .starting
+                self.cont.yield(self.current)
+            }
+        }
+        favTask?.cancel()
+        favTask = Task { [weak self] in
+            guard let flow = self?.dgbus.favorites.items else { return }
+            for await items in flow {
+                guard let self else { return }
+                self.reconcile(items)
+            }
+        }
+    }
+
+    func stop() {
+        home.stop()
+        homeTask?.cancel(); homeTask = nil
+        favTask?.cancel(); favTask = nil
+        for (id, s) in stopStores { s.stop(); stopTasks[id]?.cancel() }
+        stopStores = [:]; stopTasks = [:]
+    }
+
+    /// Starts a stop store for every favorite stop and stops those that are gone.
+    private func reconcile(_ items: [Shared.Favorite]) {
+        let wanted = items.filter { $0.kind == .stop }
+        let ids = Set(wanted.map { $0.id })
+        for id in stopStores.keys where !ids.contains(id) {
+            stopStores[id]?.stop(); stopTasks[id]?.cancel()
+            stopStores[id] = nil; stopTasks[id] = nil
+            current.favoriteArrivals[id] = nil
+        }
+        for f in wanted where stopStores[f.id] == nil {
+            let bsId = f.id.hasPrefix("stop-") ? String(f.id.dropFirst("stop-".count)) : f.id
+            let s = dgbus.stopStore(bsId: bsId)
+            stopStores[f.id] = s
+            let favId = f.id
+            stopTasks[favId] = Task { [weak self] in
+                for await st in s.state {
+                    guard let self else { return }
+                    self.current.favoriteArrivals[favId] =
+                        st.arrivals.enumerated().map { SharedBackend.map($1, bsId: bsId, index: $0) }
+                    self.cont.yield(self.current)
+                }
+            }
+            s.start()
+        }
+        cont.yield(current)
     }
 }
 #endif

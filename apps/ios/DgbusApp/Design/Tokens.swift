@@ -47,7 +47,7 @@ enum Tokens {
     static func region(_ r: Region, express: Bool = false) -> Color {
         if express { return exp }
         switch r {
-        case .daegu: return sign
+        case .daegu, .unknown: return sign
         case .gyeongsan: return gs
         case .yeongcheon: return yc
         }
