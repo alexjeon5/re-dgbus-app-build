@@ -80,7 +80,7 @@ final class SharedBackend: DgbusBackend {
         }
     }
 
-    func logout() async { await dgbus.auth.logout() }
+    func logout() async { try? await dgbus.auth.logout() }
 
     // MARK: bridging helpers
 
