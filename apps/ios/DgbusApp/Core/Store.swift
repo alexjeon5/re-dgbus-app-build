@@ -12,6 +12,7 @@ enum StoreIntent {
     case removeFavorite(String)
     case moveFavorite(from: Int, to: Int)
     case setTheme(ThemePref)
+    case setLayer(LayerKeyUi, Bool)
 }
 
 /// Observable wrapper over a shared-module `StateFlow` (or the fake's stream).

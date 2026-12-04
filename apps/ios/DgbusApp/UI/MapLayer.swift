@@ -18,6 +18,8 @@ struct MapLayer: View {
     @ObservedObject var home: Store<HomeUiState>
     @ObservedObject var model: MapSceneModel
     @ObservedObject var location: LocationModel
+    @ObservedObject var layers: Store<MapLayersUi>
+    @ObservedObject var catalog: Store<[CatalogStopPos]>
     var focus: MapFocus? = nil
     @Environment(\.colorScheme) private var scheme
 
@@ -39,7 +41,9 @@ struct MapLayer: View {
                          busStyle: model.route == nil ? .pill : .disc,
                          route: model.route,
                          place: model.stop,
-                         nearStops: model.route == nil && model.stop == nil ? home.state.nearbyStops : [],
+                         nearStops: catalog.state.isEmpty && model.route == nil && model.stop == nil ? home.state.nearbyStops : [],
+                         catalog: layers.state[.stops] ? catalog.state : [],
+                         namesLayer: layers.state[.names],
                          me: location.coordinate,
                          insets: model.insets,
                          dark: scheme == .dark,
@@ -123,6 +127,8 @@ struct NaverMapView: UIViewRepresentable {
     let route: RouteScene?
     let place: MapPlace?
     let nearStops: [StopSummary]
+    let catalog: [CatalogStopPos]
+    let namesLayer: Bool
     let me: CLLocationCoordinate2D?
     let insets: ViewInsets
     let dark: Bool
@@ -182,7 +188,7 @@ struct NaverMapView: UIViewRepresentable {
             map.moveCamera(NMFCameraUpdate(fit: bounds, padding: 40))
         }
         c.scene = Coordinator.Scene(buses: buses, busStyle: busStyle, route: route, place: place,
-                                    nearStops: nearStops, me: me.map { MapPoint(lat: $0.latitude, lng: $0.longitude) },
+                                    nearStops: nearStops, catalog: catalog, namesLayer: namesLayer, me: me.map { MapPoint(lat: $0.latitude, lng: $0.longitude) },
                                     dark: dark)
         c.render()
     }
@@ -194,6 +200,8 @@ struct NaverMapView: UIViewRepresentable {
             var route: RouteScene?
             var place: MapPlace?
             var nearStops: [StopSummary] = []
+            var catalog: [CatalogStopPos] = []
+            var namesLayer = false
             var me: MapPoint?
             var dark = false
         }
@@ -227,11 +235,8 @@ struct NaverMapView: UIViewRepresentable {
         // MARK: camera
 
         func mapViewCameraIdle(_ mapView: NMFMapView) {
-            let z = mapView.cameraPosition.zoom
-            if abs(z - zoom) > 0.01 {
-                zoom = z
-                render()
-            }
+            zoom = mapView.cameraPosition.zoom
+            render()
             report()
         }
 
@@ -311,7 +316,17 @@ struct NaverMapView: UIViewRepresentable {
                 put("p-" + pl.bsId, lat: pl.lat, lng: pl.lng, z: 60, key: "\(spec)",
                     image: { let m = StopDotImage.make(spec); return (m.image, m.anchor) })
             }
-            if scene.route == nil {
+            // catalog dots: every stop that is not on the open route (web `.cat-dot`), z >= 15, at most 700 in view
+            if !scene.catalog.isEmpty && zoom >= MapMath.catalogMinZoom {
+                let labelZoom = scene.namesLayer ? 15.0 : MapMath.stopLabelZoom
+                let skip = Set((scene.route?.stops ?? []).compactMap { $0.bsId } + [scene.place?.bsId].compactMap { $0 })
+                for c in visibleCatalog(map, skip: skip) {
+                    let spec = StopDotSpec(kind: .catalog, name: zoom >= labelZoom ? c.name : nil, dark: dark)
+                    put("c-" + c.id, lat: c.lat, lng: c.lng, z: 40, alpha: scene.route == nil ? 1 : 0.4, key: "\(spec)",
+                        image: { let m = StopDotImage.make(spec); return (m.image, m.anchor) },
+                        tap: { [weak self] in self?.onStopTap(c.id) })
+                }
+            } else if scene.route == nil {
                 for s in scene.nearStops {
                     guard let lat = s.lat, let lng = s.lng, s.id != scene.place?.bsId else { continue }
                     let spec = StopDotSpec(kind: .catalog, name: zoom >= MapMath.stopLabelZoom ? s.name : nil, dark: dark)
@@ -334,7 +349,7 @@ struct NaverMapView: UIViewRepresentable {
                 spec.highlighted = followed
                 spec.small = small && !followed && spec.style == .disc
                 spec.dark = dark
-                let alpha: CGFloat = b.dimmed ? 0.35 : 1
+                let alpha: CGFloat = b.dimmed ? 0.35 : (b.stale && !followed ? 0.45 : 1)
                 put("b-" + b.id, lat: b.lat, lng: b.lng, z: followed ? 110 : 100, alpha: alpha, key: "\(spec)",
                     image: { let m = BusMarkerImage.make(spec); return (m.image, m.anchor) },
                     tap: { [weak self] in self?.onBusTap(b) })
@@ -348,6 +363,24 @@ struct NaverMapView: UIViewRepresentable {
 
             for (id, s) in slots where !live.contains(id) { s.marker.mapView = nil; slots[id] = nil }
             followCamera(map)
+        }
+
+        /// Catalog stops inside the visible rect (not under a panel), at most 700, nearest to its centre first.
+        private func visibleCatalog(_ map: NMFMapView, skip: Set<String>) -> [CatalogStopPos] {
+            let b = map.bounds.size
+            guard b.width > 0 else { return [] }
+            let r = MapMath.visibleRect(viewW: Double(b.width), viewH: Double(b.height), insets: insets)
+            let sw = map.projection.latlng(from: CGPoint(x: r.x, y: r.y + r.h))
+            let ne = map.projection.latlng(from: CGPoint(x: r.x + r.w, y: r.y))
+            let cLat = (sw.lat + ne.lat) / 2, cLng = (sw.lng + ne.lng) / 2
+            var inView = scene.catalog.filter {
+                $0.lat >= sw.lat && $0.lat <= ne.lat && $0.lng >= sw.lng && $0.lng <= ne.lng && !skip.contains($0.id)
+            }
+            if inView.count > MapMath.catalogMaxMarkers {
+                inView.sort { abs($0.lat - cLat) + abs($0.lng - cLng) < abs($1.lat - cLat) + abs($1.lng - cLng) }
+                inView = Array(inView.prefix(MapMath.catalogMaxMarkers))
+            }
+            return inView
         }
 
         private func drawLines(_ map: NMFMapView) {

@@ -82,6 +82,21 @@ class RouteStore internal constructor(
         _state.update { derive(it.copy(followedId = vehicleId)) }
     }
 
+    /** Switch the shown direction. STUB. */
+    fun setDir(dir: String) {}
+
+    /** Show one branch (routeId) in the list/map; null = 전체 노선. STUB. */
+    fun setBranch(routeId: String?) {}
+
+    /** Open/close a fork row of the merged list. STUB. */
+    fun toggleFork(key: String) {}
+
+    /** Own position for near-me rows and the near pin. STUB. */
+    fun updateMe(lat: Double?, lng: Double?) {}
+
+    /** Mark [vehicleId] as the ride vehicle. STUB. */
+    fun startRide(vehicleId: String) {}
+
     /** Watches only the branch with this `routeTCd`; null watches all of them. */
     fun selectBranch(routeTCd: String?) {
         if (intent.getAndUpdate { Intent(routeTCd, it.started) }.routeTCd == routeTCd) return

@@ -9,6 +9,9 @@ protocol DgbusBackend: AnyObject {
     var auth: Store<AuthState> { get }
     var favorites: Store<[Favorite]> { get }
     var theme: Store<ThemePref> { get }
+    var layers: Store<MapLayersUi> { get }
+    /// All stops (map dots, z >= 15).
+    var catalog: Store<[CatalogStopPos]> { get }
 
     func homeStore() -> Store<HomeUiState>
     func routeStore(routeId: String, routeNo: String?) -> Store<RouteUiState>

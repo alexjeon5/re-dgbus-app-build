@@ -114,6 +114,22 @@ class Dgbus private constructor(parts: Parts) : AutoCloseable {
 
     fun searchStore(): SearchStore = SearchStore(api, scope)
 
+    private val stopCatalogPublic by lazy { net.hanggok.dgbus.store.StopCatalog(catalog) }
+
+    /** Public stop catalog (viewport query, opposite stop). */
+    fun stopCatalog(): net.hanggok.dgbus.store.StopCatalog = stopCatalogPublic
+
+    /** GPS fix if given, else `/api/geo/ip` (source cf|ipwho, within 60 km of the default centre). STUB. */
+    suspend fun startPosition(gpsLat: Double?, gpsLng: Double?): net.hanggok.dgbus.store.StartPosition? = null
+
+    private val recentStore by lazy { net.hanggok.dgbus.store.RecentStore() }
+    fun recents(): net.hanggok.dgbus.store.RecentStore = recentStore
+
+    private val noticeCenter by lazy { net.hanggok.dgbus.store.NoticeCenter() }
+    fun notices(): net.hanggok.dgbus.store.NoticeCenter = noticeCenter
+
+    fun rideController(routeStore: RouteStore): net.hanggok.dgbus.store.RideController = net.hanggok.dgbus.store.RideController(routeStore)
+
     /** Closes the live connection and the HTTP client and cancels everything the stores run. Idempotent. */
     override fun close() {
         if (!closed.compareAndSet(expect = false, update = true)) return

@@ -86,7 +86,8 @@ private struct RouteContent: View {
         scene.routeId = s.routeId
         scene.activeDir = activeDir
         scene.stops = SceneBuilder.stopInputs(s.stopsByDir)
-        scene.lines = SceneBuilder.fallbackLines(s.stopsByDir, activeDir: activeDir)
+        let official = SceneBuilder.officialLines(s.lines, activeDir: activeDir)
+        scene.lines = official.isEmpty ? SceneBuilder.fallbackLines(s.stopsByDir, activeDir: activeDir) : official
         scene.buses = SceneBuilder.buses(s.vehicles, followed: s.followedId, activeDir: activeDir,
                                          circular: dirs.count < 2)
         mapModel.route = scene
@@ -103,6 +104,7 @@ private struct RouteContent: View {
 
     private var subtitle: String {
         let n = store.state.vehicles.count
+        if !store.state.statusText.isEmpty { return store.state.statusText }
         if store.state.loading { return "조회 중" }
         return n > 0 ? "버스 \(n)대 운행 중" : "운행 버스 없음"
     }
@@ -112,10 +114,12 @@ private struct RouteContent: View {
             IconButton(icon: router.wide ? .close : .back, label: router.wide ? "노선 닫기" : "뒤로 돌아가기") { router.closeRoute() }
             RouteSign(no: store.state.routeNo, region: store.state.region, express: store.state.express, size: .large)
             VStack(alignment: .leading, spacing: 1) {
-                let title = (!store.state.title.isEmpty && store.state.title != store.state.routeNo)
-                    ? store.state.title : (activeStops.last.map { "\($0.name) 방면" } ?? "")
+                let title = !store.state.subtitle.isEmpty ? store.state.subtitle
+                    : ((!store.state.title.isEmpty && store.state.title != store.state.routeNo)
+                       ? store.state.title : (activeStops.last.map { "\($0.name) 방면" } ?? ""))
                 if !title.isEmpty { Text(title).font(.system(size: 15, weight: .bold)).lineLimit(1) }
-                Text(subtitle).font(.system(size: 12)).foregroundStyle(Tokens.muted).lineLimit(1)
+                Text(subtitle).font(.system(size: 12))
+                    .foregroundStyle(store.state.statusStale ? Tokens.muted.opacity(0.7) : Tokens.muted).lineLimit(1)
             }
             .padding(.leading, 6)
             Spacer(minLength: 4)

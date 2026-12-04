@@ -67,6 +67,15 @@ class StopStore internal constructor(
     /** Same as [stop]. */
     override fun close() = stop()
 
+    /** Reload with `?refresh=1`, 3 s cooldown. STUB. */
+    fun refresh() {}
+
+    /** Open/close a same-route-number group. STUB. */
+    fun toggleGroup(routeNo: String) {}
+
+    /** The route screen the stop was opened from (current-route block). STUB. */
+    fun setRouteContext(route: RouteStore?) {}
+
     private fun loadName() {
         if (_state.value.lat != null) return
         val running = nameJob.value

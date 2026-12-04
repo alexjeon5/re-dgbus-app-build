@@ -20,7 +20,27 @@ data class Favorite(
     val title: String,
     val subtitle: String? = null,
     val region: Region = Region.Unknown,
+    /** Stop favourites: the stop id (also in [id]-less old entries it is derived from [id]). */
+    val bsId: String? = null,
+    /** Stop favourite alias, at most 12 characters. */
+    val alias: String = "",
+    /** Stop favourite route-number filter; empty = all routes. */
+    val routes: List<String> = emptyList(),
+    val lat: Double? = null,
+    val lng: Double? = null,
+    /** Route favourite fields. */
+    val routeNo: String? = null,
+    val routeTCd: String? = null,
+    val dir: String? = null,
 )
+
+enum class FavSort { Near, Custom }
+
+/** Web `fav-sort.js sortStopFavs`. STUB: keeps the order. */
+fun sortStopFavs(favs: List<Favorite>, lat: Double?, lng: Double?, mode: FavSort): List<Favorite> = favs
+
+/** Web `shouldResort`: true when the position moved more than [thresholdM]. STUB. */
+fun shouldResort(prev: net.hanggok.dgbus.model.LatLng?, next: net.hanggok.dgbus.model.LatLng?, thresholdM: Double = 100.0): Boolean = false
 
 /**
  * Ordered favorites, persisted as one JSON string in [Settings]. Safe to call from any thread:
@@ -37,6 +57,23 @@ class FavoritesStore(private val settings: Settings) {
         val at = list.indexOfFirst { it.id == f.id }
         if (at >= 0) list.toMutableList().also { it[at] = f } else list + f
     }
+
+    private val _sort = MutableStateFlow(FavSort.Near)
+    /** STUB: not persisted yet. */
+    val sort: StateFlow<FavSort> = _sort.asStateFlow()
+    fun setSort(s: FavSort) { _sort.value = s }
+
+    /** Alias (<=12 chars) and/or route filter of a stop favourite. STUB. */
+    fun update(id: String, alias: String? = null, routes: List<String>? = null) {}
+
+    /** Adds or removes the stop favourite; returns true when it is a favourite afterwards. STUB. */
+    fun toggleStop(bsId: String, name: String, lat: Double?, lng: Double?): Boolean = false
+
+    /** Adds or removes the route favourite; returns true when it is a favourite afterwards. STUB. */
+    fun toggleRoute(routeNo: String, routeId: String, routeTCd: String, dir: String?): Boolean = false
+
+    fun isStopFav(bsId: String): Boolean = _items.value.any { it.kind == FavoriteKind.Stop && (it.bsId ?: it.id) == bsId }
+    fun isRouteFav(routeNo: String): Boolean = _items.value.any { it.kind == FavoriteKind.Route && it.routeNo == routeNo }
 
     fun remove(id: String) = update { list -> list.filterNot { it.id == id } }
 

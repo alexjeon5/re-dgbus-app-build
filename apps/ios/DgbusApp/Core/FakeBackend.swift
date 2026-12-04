@@ -7,6 +7,8 @@ final class FakeBackend: DgbusBackend {
     let auth: Store<AuthState>
     let favorites: Store<[Favorite]>
     let theme: Store<ThemePref>
+    let layers: Store<MapLayersUi>
+    let catalog: Store<[CatalogStopPos]>
     private let authCont: AsyncStream<AuthState>.Continuation
 
     init() {
@@ -20,6 +22,12 @@ final class FakeBackend: DgbusBackend {
         theme = Store(initial: .system, updates: t.stream, send: { intent in
             if case .setTheme(let p) = intent { t.continuation.yield(p) }
         })
+        let l = AsyncStream<MapLayersUi>.makeStream()
+        var current = MapLayersUi()
+        layers = Store(initial: current, updates: l.stream, send: { intent in
+            if case .setLayer(let k, let v) = intent { current[k] = v; l.continuation.yield(current) }
+        })
+        catalog = Store(initial: [], updates: AsyncStream<[CatalogStopPos]>.makeStream().stream)
         let list = FavoriteList(FakeData.favorites)
         favorites = Store(initial: FakeData.favorites, updates: f.stream, send: { intent in
             if list.apply(intent) { f.continuation.yield(list.items) }

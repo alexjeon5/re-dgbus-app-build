@@ -1,27 +1,73 @@
 import SwiftUI
 
+/// Map display and settings, same groups and wording as the web settings panel.
 struct SettingsView: View {
     @EnvironmentObject private var theme: Store<ThemePref>
+    @EnvironmentObject private var layers: Store<MapLayersUi>
     @EnvironmentObject private var env: AppEnvironment
     @EnvironmentObject private var auth: Store<AuthState>
     @EnvironmentObject private var favorites: Store<[Favorite]>
     @Environment(\.dismiss) private var dismiss
 
+    private struct Toggle2: Identifiable {
+        let key: LayerKeyUi
+        let title: String
+        var note: String? = nil
+        var id: LayerKeyUi { key }
+    }
+
+    private let info: [Toggle2] = [
+        .init(key: .showVno, title: "차량 번호"),
+        .init(key: .showSpeed, title: "속도"),
+        .init(key: .showNextBus, title: "다음 버스", note: "두 번째 도착 시간"),
+        .init(key: .showNextStop, title: "다음 정류장 이름"),
+        .init(key: .vehType, title: "상세 차종·연식"),
+        .init(key: .showStopNo, title: "정류장 번호"),
+        .init(key: .showLiveTime, title: "갱신 시각"),
+        .init(key: .strip, title: "배차 간격 띠", note: "노선 전체 버스"),
+        .init(key: .showAway, title: "멀어지는 버스"),
+    ]
+    private let map: [Toggle2] = [
+        .init(key: .stops, title: "정류장"),
+        .init(key: .names, title: "정류장 이름", note: "지도를 가까이 볼 때"),
+        .init(key: .nearby, title: "주변 버스", note: "노선 화면의 다른 버스"),
+        .init(key: .tail, title: "버스 지나온 꼬리", note: "실시간 위치일 때만"),
+    ]
+    private let alerts: [Toggle2] = [
+        .init(key: .detect, title: "탑승 알림", note: "버스와 이동 시 확인"),
+        .init(key: .rideAlert, title: "하차 알림·진동", note: "하차 한 정거장 전"),
+    ]
+    private let advanced: [Toggle2] = [
+        .init(key: .followMe, title: "내 위치 따라가기", note: "주변 버스 지도 이동"),
+        .init(key: .approachSort, title: "다가오는 버스 먼저"),
+        .init(key: .cluster, title: "겹친 버스 묶어 보기"),
+        .init(key: .stopHi, title: "정차 중인 정류장 강조"),
+        .init(key: .expressHi, title: "급행·직행 정차 정류장 강조"),
+    ]
+
     var body: some View {
         NavigationStack {
             Form {
-                Picker("테마", selection: Binding(get: { theme.state }, set: { theme.send(.setTheme($0)) })) {
-                    Text("시스템").tag(ThemePref.system)
-                    Text("라이트").tag(ThemePref.light)
-                    Text("다크").tag(ThemePref.dark)
+                Section("화면") {
+                    SegmentBar(items: [.init(id: ThemePref.light, title: "라이트"),
+                                       .init(id: ThemePref.dark, title: "다크"),
+                                       .init(id: ThemePref.system, title: "시스템 따라")],
+                               selection: theme.state) { theme.send(.setTheme($0)) }
+                        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+                        .listRowBackground(Color.clear)
                 }
-                .pickerStyle(.segmented)
+                group("표시할 정보", info)
+                group("지도", map)
+                group("알림", alerts)
+                DisclosureGroup("고급") {
+                    ForEach(advanced) { row($0) }
+                }
 
-                Section {
+                Section("즐겨찾기") {
                     ForEach(favorites.state) { f in
                         HStack {
-                            Circle().fill(Tokens.region(f.region)).frame(width: 10, height: 10)
                             Text(f.name)
+                            if let no = f.routeNo, f.kind == .route, no != f.name { Text(no).foregroundStyle(Tokens.muted) }
                         }
                     }
                     .onDelete { idx in idx.map { favorites.state[$0].id }.forEach { favorites.send(.removeFavorite($0)) } }
@@ -48,5 +94,19 @@ struct SettingsView: View {
                 ToolbarItem(placement: .topBarLeading) { EditButton() }
             }
         }
+    }
+
+    private func group(_ title: String, _ items: [Toggle2]) -> some View {
+        Section(title) { ForEach(items) { row($0) } }
+    }
+
+    private func row(_ t: Toggle2) -> some View {
+        Toggle(isOn: Binding(get: { layers.state[t.key] }, set: { layers.send(.setLayer(t.key, $0)) })) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(t.title)
+                if let n = t.note { Text(n).font(.system(size: 12)).foregroundStyle(Tokens.muted) }
+            }
+        }
+        .frame(minHeight: Tokens.touch)
     }
 }

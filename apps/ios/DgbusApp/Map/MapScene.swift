@@ -18,6 +18,8 @@ struct MapBus: Equatable, Identifiable {
     let highlighted: Bool
     /// Other direction of the open route: opacity .35.
     let dimmed: Bool
+    /// Fix older than 10 s: opacity .45.
+    var stale = false
 }
 
 enum MapBusStyle { case disc, pill }
@@ -88,10 +90,54 @@ enum SceneBuilder {
                       circular: Bool = false) -> [MapBus] {
         vehicles.compactMap { v in
             guard let lat = v.lat, let lng = v.lng else { return nil }
+            let fresh = freshness(v)
+            if fresh == .lost && v.id != followed { return nil }
             let other = activeDir != nil && !circular && v.moveDir != nil && v.moveDir != activeDir
             return MapBus(id: v.id, routeId: v.routeId, routeNo: v.routeNo, label: label(v), lat: lat, lng: lng, heading: v.heading,
                           region: v.region, express: v.express, stopLevel: v.stopLevel,
-                          highlighted: v.id == followed, dimmed: other && v.id != followed)
+                          highlighted: v.id == followed, dimmed: other && v.id != followed,
+                          stale: fresh != .live)
+        }
+    }
+
+    enum Fresh { case live, delayed, lost }
+
+    /// Web `freshness`: `gpsTm` "HHMMSS" KST, <= 10 s live, <= 30 s delayed, older lost. Stop-level fixes have no age.
+    static func freshness(_ v: VehiclePos, now: Date = Date()) -> Fresh {
+        if v.stopLevel { return .live }
+        guard let t = v.gpsTm, t.count == 6, let n = Int(t) else { return .live }
+        let fix = (n / 10000) * 3600 + ((n / 100) % 100) * 60 + n % 100
+        let kst = Int(now.timeIntervalSince1970) + 9 * 3600
+        var age = (kst % 86400) - fix
+        if age < -43200 { age += 86400 }
+        if age <= 10 { return .live }
+        return age <= 30 ? .delayed : .lost
+    }
+
+    /// Chaikin corner cutting (web `smooth.js`): endpoints preserved, at most 4000 points.
+    static func smooth(_ pts: [MapPoint], iterations: Int = 2) -> [MapPoint] {
+        var cur = pts
+        guard cur.count >= 3 else { return cur }
+        for _ in 0..<iterations {
+            if cur.count * 2 > 4000 { break }
+            var next: [MapPoint] = [cur[0]]
+            for i in 0..<(cur.count - 1) {
+                let a = cur[i], b = cur[i + 1]
+                next.append(MapPoint(lat: 0.75 * a.lat + 0.25 * b.lat, lng: 0.75 * a.lng + 0.25 * b.lng))
+                next.append(MapPoint(lat: 0.25 * a.lat + 0.75 * b.lat, lng: 0.25 * a.lng + 0.75 * b.lng))
+            }
+            next.append(cur[cur.count - 1])
+            cur = next
+        }
+        return cur
+    }
+
+    /// Official lines: open direction emphasised, other direction pale.
+    static func officialLines(_ byDir: [String: [[MapPoint]]], activeDir: String?) -> [MapLine] {
+        byDir.keys.sorted().flatMap { dir in
+            (byDir[dir] ?? []).filter { $0.count >= 2 }.map {
+                MapLine(points: smooth($0), active: activeDir == nil || dir == activeDir)
+            }
         }
     }
 

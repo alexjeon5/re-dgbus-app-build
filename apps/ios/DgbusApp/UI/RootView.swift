@@ -9,6 +9,8 @@ struct RootView: View {
     @ObservedObject private var auth: Store<AuthState>
     @ObservedObject private var connection: Store<ConnectionState>
     @ObservedObject private var favorites: Store<[Favorite]>
+    @ObservedObject private var layers: Store<MapLayersUi>
+    @ObservedObject private var catalog: Store<[CatalogStopPos]>
     @State private var showLogin = false
     @State private var snap: SheetSnap = .half
 
@@ -17,13 +19,16 @@ struct RootView: View {
         auth = env.backend.auth
         connection = env.backend.connection
         favorites = env.backend.favorites
+        layers = env.backend.layers
+        catalog = env.backend.catalog
     }
 
     var body: some View {
         GeometryReader { geo in
             let wide = geo.size.width >= Tokens.twoPaneMinWidth
             ZStack(alignment: .bottomLeading) {
-                MapLayer(home: home, model: mapModel, location: location, focus: router.mapFocus)
+                MapLayer(home: home, model: mapModel, location: location, layers: layers, catalog: catalog,
+                         focus: router.mapFocus)
                     .ignoresSafeArea()
                 panels(wide: wide, size: geo.size, safe: geo.safeAreaInsets)
                 overlayTop
@@ -47,6 +52,7 @@ struct RootView: View {
         .onChange(of: location.denied) { _, d in if d { router.toast("위치 권한이 꺼져 있어요. 설정에서 켜 주세요") } }
         .onAppear {
             home.start()
+            catalog.start()
             mapModel.onBusTap = { b in
                 if mapModel.route != nil {
                     mapModel.follow?(b.id)

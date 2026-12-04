@@ -29,6 +29,12 @@ class SearchStore internal constructor(
     val state: StateFlow<SearchUiState> = _state.asStateFlow()
     private var job: Job? = null
 
+    /** [auto] = autocomplete mode: nothing opens by itself. STUB: same as the old behaviour. */
+    fun query(text: String, auto: Boolean) = query(text)
+
+    /** Submit rules of the web search (exact number opens all branches, single stop opens it). STUB. */
+    fun submit(text: String): SearchAction = SearchAction.Results
+
     fun query(text: String) {
         job?.cancel()
         val q = text.trim()
@@ -90,4 +96,10 @@ class SearchStore internal constructor(
     private companion object {
         const val DEBOUNCE_MS = 300L
     }
+}
+
+sealed interface SearchAction {
+    data class OpenRoute(val branches: List<SearchHit>) : SearchAction
+    data class OpenStop(val hit: SearchHit) : SearchAction
+    data object Results : SearchAction
 }

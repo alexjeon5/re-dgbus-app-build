@@ -13,6 +13,8 @@ final class SharedBackend: DgbusBackend {
     let auth: Store<AuthState>
     let favorites: Store<[Favorite]>
     let theme: Store<ThemePref>
+    let layers: Store<MapLayersUi>
+    let catalog: Store<[CatalogStopPos]>
 
     init() {
         let d = Dgbus(config: DgbusConfig(baseUrl: "https://test.hanggok.net", protocolVersion: 2),
@@ -30,6 +32,15 @@ final class SharedBackend: DgbusBackend {
             default: break
             }
         })
+        layers = Store(initial: Self.map(d.settings.layers.value),
+                       updates: Self.stream(d.settings.layers) { Self.map($0) },
+                       send: { intent in
+            if case .setLayer(let k, let v) = intent { d.settings.setLayer(key: Self.unmap(k), value: v) }
+        })
+        let cat = d.stopCatalog()
+        catalog = Store(initial: cat.entries.value.map { Self.map($0) },
+                        updates: Self.stream(cat.entries) { $0.map { Self.map($0) } },
+                        start: { Task { try? await cat.ensure() } })
         theme = Store(initial: Self.map(d.settings.theme.value),
                       updates: Self.stream(d.settings.theme) { Self.map($0) },
                       send: { intent in
@@ -139,6 +150,46 @@ final class SharedBackend: DgbusBackend {
         }
     }
 
+    static func map(_ c: Shared.CatalogStopUi) -> CatalogStopPos {
+        CatalogStopPos(id: c.bsId, name: c.name, lat: c.lat, lng: c.lng)
+    }
+
+    static func map(_ l: Shared.MapLayers) -> MapLayersUi {
+        var u = MapLayersUi()
+        u[.stops] = l.stops; u[.names] = l.names; u[.nearby] = l.nearby; u[.followMe] = l.followMe
+        u[.tail] = l.tail; u[.strip] = l.strip; u[.detect] = l.detect; u[.rideAlert] = l.rideAlert
+        u[.cluster] = l.cluster; u[.stopHi] = l.stopHi; u[.expressHi] = l.expressHi
+        u[.approachSort] = l.approachSort; u[.vehType] = l.vehType; u[.showVno] = l.showVno
+        u[.showSpeed] = l.showSpeed; u[.showNextBus] = l.showNextBus; u[.showNextStop] = l.showNextStop
+        u[.showStopNo] = l.showStopNo; u[.showLiveTime] = l.showLiveTime; u[.showAway] = l.showAway
+        return u
+    }
+
+    static func unmap(_ k: LayerKeyUi) -> Shared.LayerKey {
+        switch k {
+        case .stops: return .stops
+        case .names: return .names
+        case .nearby: return .nearby
+        case .followMe: return .followMe
+        case .tail: return .tail
+        case .strip: return .strip
+        case .detect: return .detect
+        case .rideAlert: return .rideAlert
+        case .cluster: return .cluster
+        case .stopHi: return .stopHi
+        case .expressHi: return .expressHi
+        case .approachSort: return .approachSort
+        case .vehType: return .vehType
+        case .showVno: return .showVno
+        case .showSpeed: return .showSpeed
+        case .showNextBus: return .showNextBus
+        case .showNextStop: return .showNextStop
+        case .showStopNo: return .showStopNo
+        case .showLiveTime: return .showLiveTime
+        case .showAway: return .showAway
+        }
+    }
+
     static func map(_ r: Shared.Region) -> Region {
         switch r {
         case .daegu: return .daegu
@@ -203,6 +254,7 @@ final class SharedBackend: DgbusBackend {
             seqKind: map(v.seqKind),
             stopBsId: v.stopBsId,
             heading: v.heading?.doubleValue,
+            gpsTm: v.gpsTm,
             routeId: v.routeId,
             stopLevel: v.basis == .stopLevel
         )
@@ -264,7 +316,11 @@ final class SharedBackend: DgbusBackend {
             stops: stops,
             vehicles: s.vehicles.map { map($0) },
             followedId: s.followedId,
-            loading: s.mode == .starting
+            loading: s.mode == .starting,
+            lines: s.lines.mapValues { parts in parts.map { part in part.map { MapPoint(lat: $0.lat, lng: $0.lng) } } },
+            subtitle: s.subtitle,
+            statusText: s.statusText,
+            statusStale: s.statusStale
         )
     }
 

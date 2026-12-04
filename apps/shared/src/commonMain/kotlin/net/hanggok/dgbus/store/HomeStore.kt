@@ -62,6 +62,23 @@ class HomeStore internal constructor(
         stopsJob.getAndUpdate { job }?.cancel()
     }
 
+    /** Own position from GPS (accuracy optional): me mode. STUB: delegates to [onLocation]. */
+    fun setMe(lat: Double, lng: Double, accM: Double?) = onLocation(lat, lng)
+
+    /** GPS lost/off. STUB. */
+    fun clearMe() {}
+
+    /** The visible map area changed (insets applied). STUB: delegates to [onMapMoved]. */
+    fun setVisibleArea(a: net.hanggok.dgbus.map.VisibleArea) = onMapMoved(a.lat, a.lng, a.radiusM)
+
+    /** Resume me mode after the user panned away. STUB. */
+    fun backToMe() {}
+
+    fun selectNearStop(bsId: String) {}
+
+    /** Reload the favourite stop cards now. STUB. */
+    fun refreshCards(force: Boolean) {}
+
     private class Intent(val target: LiveTarget? = null, val started: Boolean = false)
 
     private val intent = MutableStateFlow(Intent())

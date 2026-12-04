@@ -11,6 +11,12 @@ class SettingsStore(private val settings: Settings) {
     private val _theme = MutableStateFlow(loadTheme())
     val theme: StateFlow<ThemePref> = _theme.asStateFlow()
 
+    private val _layers = MutableStateFlow(MapLayers())
+    /** STUB: not persisted yet. */
+    val layers: StateFlow<MapLayers> = _layers.asStateFlow()
+
+    fun setLayer(key: LayerKey, value: Boolean) {}
+
     fun setTheme(t: ThemePref) {
         settings.putString(THEME_KEY, t.name)
         _theme.value = t

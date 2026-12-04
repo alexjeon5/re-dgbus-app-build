@@ -71,6 +71,8 @@ struct VehiclePos: Identifiable, Equatable {
     var stopBsId: String? = nil
     /// Server heading in degrees (0 = north); the map prefers the bearing of the replayed trail when available.
     var heading: Double? = nil
+    /// `gpsTm` "HHMMSS" KST of the newest fix.
+    var gpsTm: String? = nil
     var routeId: String? = nil
     /// Position is the last passed stop, not a GPS fix (`PositionBasis.StopLevel`).
     var stopLevel = false
@@ -137,6 +139,11 @@ struct RouteUiState: Equatable {
     var vehicles: [VehiclePos] = []
     var followedId: String? = nil
     var loading = true
+    /// Official route lines by direction (one list of points per part).
+    var lines: [String: [[MapPoint]]] = [:]
+    var subtitle = ""
+    var statusText = ""
+    var statusStale = false
 }
 
 struct StopUiState: Equatable {
@@ -161,4 +168,31 @@ struct SearchUiState: Equatable {
     var query = ""
     var routes: [RouteHit] = []
     var stops: [StopSummary] = []
+}
+
+struct CatalogStopPos: Identifiable, Equatable {
+    let id: String   // bsId
+    let name: String
+    let lat: Double
+    let lng: Double
+}
+
+/// Web `layers` keys, same names as the shared `LayerKey.webKey`.
+enum LayerKeyUi: String, CaseIterable {
+    case stops, names, nearby, followMe, tail, strip, detect, rideAlert, cluster, stopHi, expressHi,
+         approachSort, vehType, showVno, showSpeed, showNextBus, showNextStop, showStopNo, showLiveTime, showAway
+}
+
+/// Display toggles; defaults equal the web.
+struct MapLayersUi: Equatable {
+    var values: [LayerKeyUi: Bool] = [
+        .stops: true, .names: false, .nearby: true, .followMe: false, .tail: true, .strip: false, .detect: true,
+        .rideAlert: true, .cluster: true, .stopHi: false, .expressHi: true, .approachSort: true, .vehType: false,
+        .showVno: true, .showSpeed: true, .showNextBus: true, .showNextStop: true, .showStopNo: false,
+        .showLiveTime: false, .showAway: false,
+    ]
+    subscript(key: LayerKeyUi) -> Bool {
+        get { values[key] ?? false }
+        set { values[key] = newValue }
+    }
 }

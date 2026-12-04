@@ -12,6 +12,7 @@ struct DgbusApp: App {
                 .environmentObject(env)
                 .environmentObject(env.router)
                 .environmentObject(env.backend.theme)
+                .environmentObject(env.backend.layers)
                 .environmentObject(env.backend.favorites)
                 .environmentObject(env.backend.auth)
                 .preferredColorScheme(env.scheme)
