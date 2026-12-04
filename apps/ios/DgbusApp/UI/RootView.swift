@@ -107,6 +107,6 @@ struct RootView: View {
     private func panel<C: View>(@ViewBuilder _ content: () -> C) -> some View {
         content()
             .frame(maxHeight: .infinity, alignment: .top)
-            .glassSurface(cornerRadius: Tokens.radiusPanel)
+            .contentPanel()
     }
 }

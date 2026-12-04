@@ -23,6 +23,15 @@ extension View {
         }
     }
 
+    /// Content panel (lists, arrival cards): the web's solid `--bg` panel with `--shadow`.
+    /// Liquid Glass stays on floating controls only; a large glass panel over the map turns gray.
+    func contentPanel(cornerRadius: CGFloat = Tokens.radiusPanel) -> some View {
+        self
+            .background(Tokens.bg, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .shadow(color: .black.opacity(0.14), radius: 12, y: 6)
+    }
+
     @ViewBuilder
     func glassCircle() -> some View {
         if #available(iOS 26, *) {

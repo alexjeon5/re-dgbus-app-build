@@ -33,6 +33,13 @@ struct SettingsView: View {
                 if case .authenticated = auth.state {
                     Button("로그아웃", role: .destructive) { Task { await env.backend.logout() } }
                 }
+
+                Section {
+                } footer: {
+                    Text("\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") · \(Bundle.main.bundleIdentifier ?? "")")
+                        .frame(maxWidth: .infinity)
+                        .textSelection(.enabled)
+                }
             }
             .navigationTitle("설정")
             .navigationBarTitleDisplayMode(.inline)
