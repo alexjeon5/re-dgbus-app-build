@@ -94,9 +94,21 @@ class Dgbus private constructor(parts: Parts) : AutoCloseable {
 
     val connection: StateFlow<ConnectionState> get() = feed.connection
 
-    fun homeStore(): HomeStore = HomeStore(feed, scope)
+    fun homeStore(): HomeStore = HomeStore(feed, scope, api = api, catalog = catalog)
 
     fun routeStore(routeId: String): RouteStore = RouteStore(routeId, feed, api, scope)
+
+    /** [routeNo] (e.g. from the search hit title) lets the store look up the branch labels and route types at once. */
+    fun routeStore(routeId: String, routeNo: String?): RouteStore = RouteStore(routeId, feed, api, scope, routeNoHint = routeNo)
+
+    /** The app came to the foreground: reconnects a dead socket. Call from the app lifecycle (Android onStart/onResume, iOS scenePhase active). */
+    fun onForeground() = feed.onForeground()
+
+    /** The app went to the background. */
+    fun onBackground() = feed.onBackground()
+
+    /** Reconnect now instead of waiting for the backoff (e.g. a "retry" button). */
+    fun retryNow() = feed.retryNow()
 
     fun stopStore(bsId: String): StopStore = StopStore(bsId, feed, api, scope, catalog = catalog)
 

@@ -147,12 +147,39 @@ class NavStateTest {
         assertNull(Dest.decode(""))
         assertNull(Dest.decode("unknown"))
         assertNull(Dest.decode("route:"))
+        assertNull(Dest.decode("route-no:"))
+        assertNull(Dest.decode("route-no:onlyid"))
+        assertNull(Dest.decode("route-no::401"))
         assertNull(Dest.decode("stop:"))
         assertEquals(NavState(), NavState.decode(null))
         assertEquals(
             NavState(listOf(Dest.Search)),
             NavState.decode(listOf("bad", "search", "route:")),
         )
+    }
+
+    @Test
+    fun routeWithRouteNoRoundTripsAndEscapesDelimiters() {
+        val original = NavState(
+            listOf(
+                Dest.Route("3000001000", "401"),
+                Dest.Route("3000001001", "급행1"),
+                Dest.Route("id:with:colon", "급행:1"),
+                Dest.Route("r1", "%3A%25"),
+                Dest.Route("r2"),
+            ),
+        )
+        val encoded = original.encode()
+        assertEquals(original, NavState.decode(encoded))
+    }
+
+    @Test
+    fun pushRouteUpgradesRouteNoWithoutDuplicatingTop() {
+        val withoutNo = NavState().push(Dest.Route("r1"))
+        val upgraded = withoutNo.push(Dest.Route("r1", "401"))
+        assertEquals(NavState(listOf(Dest.Route("r1", "401"))), upgraded)
+        assertEquals(upgraded, upgraded.push(Dest.Route("r1")))
+        assertEquals(upgraded, upgraded.push(Dest.Route("r1", "401")))
     }
 
     @Test

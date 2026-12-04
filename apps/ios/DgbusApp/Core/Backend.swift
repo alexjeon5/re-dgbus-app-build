@@ -11,13 +11,22 @@ protocol DgbusBackend: AnyObject {
     var theme: Store<ThemePref> { get }
 
     func homeStore() -> Store<HomeUiState>
-    func routeStore(routeId: String) -> Store<RouteUiState>
+    func routeStore(routeId: String, routeNo: String?) -> Store<RouteUiState>
     func stopStore(bsId: String) -> Store<StopUiState>
     func searchStore() -> Store<SearchUiState>
+
+    func onForeground()
+    func onBackground()
 
     func loginUrl() -> URL?
     func completeLogin(callbackUrl: String) async -> Bool
     func logout() async
+}
+
+extension DgbusBackend {
+    func routeStore(routeId: String) -> Store<RouteUiState> {
+        routeStore(routeId: routeId, routeNo: nil)
+    }
 }
 
 @MainActor

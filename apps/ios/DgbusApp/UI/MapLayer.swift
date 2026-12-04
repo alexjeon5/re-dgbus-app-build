@@ -16,6 +16,7 @@ private struct MapCoord: Equatable {
 /// Map behind the panels. Naver map when the NMapsMap package is linked, flat placeholder otherwise.
 struct MapLayer: View {
     @ObservedObject var home: Store<HomeUiState>
+    var focus: MapFocus? = nil
     @StateObject private var location = LocationModel()
 
     private var locationCoord: MapCoord? {
@@ -26,7 +27,7 @@ struct MapLayer: View {
         Group {
             #if canImport(NMapsMap)
             NaverMapView(vehicles: home.state.vehicles, stops: home.state.nearbyStops,
-                         center: location.coordinate,
+                         center: location.coordinate, focus: focus,
                          onMoved: { lat, lng, r in home.send(.mapMoved(lat: lat, lng: lng, radius: r)) })
             #else
             Tokens.bg2
@@ -93,6 +94,7 @@ struct NaverMapView: UIViewRepresentable {
     let vehicles: [VehiclePos]
     let stops: [StopSummary]
     let center: CLLocationCoordinate2D?
+    let focus: MapFocus?
     let onMoved: @MainActor (Double, Double, Double) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(onMoved: onMoved) }
@@ -109,7 +111,11 @@ struct NaverMapView: UIViewRepresentable {
     func updateUIView(_ map: NMFMapView, context: Context) {
         context.coordinator.onMoved = onMoved
         let c = context.coordinator
-        if let center, !c.centered {
+        if let focus, c.lastFocusId != focus.id {
+            c.lastFocusId = focus.id
+            c.centered = true
+            map.moveCamera(NMFCameraUpdate(scrollTo: NMGLatLng(lat: focus.lat, lng: focus.lng), zoomTo: 15))
+        } else if let center, !c.centered {
             c.centered = true
             map.moveCamera(NMFCameraUpdate(scrollTo: NMGLatLng(lat: center.latitude, lng: center.longitude)))
         }
@@ -119,6 +125,7 @@ struct NaverMapView: UIViewRepresentable {
     final class Coordinator: NSObject, NMFMapViewCameraDelegate, NMFMapViewTouchDelegate {
         var onMoved: @MainActor (Double, Double, Double) -> Void
         var centered = false
+        var lastFocusId: UUID?
         private var markers: [String: NMFMarker] = [:]
 
         init(onMoved: @escaping @MainActor (Double, Double, Double) -> Void) { self.onMoved = onMoved }
@@ -145,8 +152,16 @@ struct NaverMapView: UIViewRepresentable {
                 m.mapView = map
                 markers[id] = m
             }
-            for v in vehicles { put("v-" + v.id, v.lat, v.lng, UIColor(Tokens.region(v.region, express: v.express)), v.routeNo) }
-            for s in stops { put("s-" + s.id, s.lat, s.lng, UIColor(Tokens.region(s.region)), s.name) }
+            for v in vehicles {
+                if let lat = v.lat, let lng = v.lng {
+                    put("v-" + v.id, lat, lng, UIColor(Tokens.region(v.region, express: v.express)), v.routeNo)
+                }
+            }
+            for s in stops {
+                if let lat = s.lat, let lng = s.lng {
+                    put("s-" + s.id, lat, lng, UIColor(Tokens.region(s.region)), s.name)
+                }
+            }
             for (id, m) in markers where !live.contains(id) { m.mapView = nil; markers[id] = nil }
         }
     }

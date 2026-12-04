@@ -38,22 +38,42 @@ struct Arrival: Identifiable, Equatable, Codable {
     let ended: Bool
 }
 
+enum SeqKind: Equatable {
+    case at, next
+}
+
+struct MapFocus: Equatable {
+    let id: UUID
+    let lat: Double
+    let lng: Double
+
+    init(lat: Double, lng: Double) {
+        self.id = UUID()
+        self.lat = lat
+        self.lng = lng
+    }
+}
+
 struct VehiclePos: Identifiable, Equatable {
     let id: String
     let routeNo: String
     let region: Region
     let express: Bool
     let lowFloor: Bool
-    let lat: Double
-    let lng: Double
+    let lat: Double?
+    let lng: Double?
+    var plate: String = ""
+    var moveDir: String? = nil
+    var seqKind: SeqKind? = nil
+    var stopBsId: String? = nil
 }
 
 struct StopSummary: Identifiable, Equatable {
     let id: String   // bsId
     let name: String
     let region: Region
-    let lat: Double
-    let lng: Double
+    let lat: Double?
+    let lng: Double?
     let distanceText: String
 }
 
@@ -76,37 +96,46 @@ struct HomeUiState: Equatable {
 }
 
 struct Branch: Identifiable, Equatable {
-    var id: String { routeTCd ?? "all" }
+    let id: String          // "all" or BranchUi.routeId
     let routeTCd: String?
     let label: String
+    var express: Bool = false
 }
 
 struct RouteStop: Identifiable, Equatable {
-    let id: String   // bsId
+    let id: String          // unique within direction (seq + bsId)
+    let bsId: String?
     let seq: Int
     let name: String
     let passed: Bool
     let vehicleHere: Bool
+    let vehicleNext: Bool
+    let vehiclesHere: [String]
+    let vehiclesNext: [String]
 }
 
 struct RouteUiState: Equatable {
     var routeId = ""
     var routeNo = ""
-    var region: Region = .daegu
+    var region: Region = .unknown
     var express = false
     var title = ""
     var branches: [Branch] = []
     var selectedBranch: String?
+    var stopsByDir: [String: [RouteStop]] = [:]
     var stops: [RouteStop] = []
     var vehicles: [VehiclePos] = []
+    var followedId: String? = nil
     var loading = true
 }
 
 struct StopUiState: Equatable {
     var bsId = ""
     var name = ""
-    var region: Region = .daegu
+    var region: Region = .unknown
     var arrivals: [Arrival] = []
+    var lat: Double? = nil
+    var lng: Double? = nil
     var loading = true
 }
 

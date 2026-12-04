@@ -32,14 +32,21 @@ final class FakeBackend: DgbusBackend {
         return Store(initial: FakeData.home, updates: s.stream)
     }
 
-    func routeStore(routeId: String) -> Store<RouteUiState> {
+    func routeStore(routeId: String, routeNo: String?) -> Store<RouteUiState> {
         let s = AsyncStream<RouteUiState>.makeStream()
         var current = FakeData.route(routeId)
+        if let routeNo, !routeNo.isEmpty, current.routeNo.isEmpty { current.routeNo = routeNo }
         let cont = s.continuation
         return Store(initial: current, updates: s.stream, send: { intent in
-            if case .selectBranch(let b) = intent {
+            switch intent {
+            case .selectBranch(let b):
                 current.selectedBranch = b
                 cont.yield(current)
+            case .followVehicle(let vid):
+                current = FakeData.withFollow(current, vehicleId: vid)
+                cont.yield(current)
+            default:
+                break
             }
         })
     }
@@ -61,6 +68,9 @@ final class FakeBackend: DgbusBackend {
                 stops: t.isEmpty ? [] : FakeData.stops.filter { $0.name.contains(t) }))
         })
     }
+
+    func onForeground() {}
+    func onBackground() {}
 
     func loginUrl() -> URL? { URL(string: "https://test.hanggok.net/") }
     func completeLogin(callbackUrl: String) async -> Bool { authCont.yield(.authenticated(expiresAt: nil)); return true }
@@ -121,23 +131,72 @@ enum FakeData {
             ? ["gs-12", "7005", "7001"]
             : ["7002", "7003", "7004", "7005", "7001", "7006"]
         let routeStops = stopIds.compactMap { stopId in stops.first { $0.id == stopId } }
+        let dir0: [RouteStop] = routeStops.enumerated().map { idx, st in
+            let here = idx == 2 ? ["v1"] : []
+            let next = idx == 4 ? ["v2"] : []
+            return RouteStop(
+                id: "\(idx)-\(st.id)",
+                bsId: st.id,
+                seq: idx,
+                name: st.name,
+                passed: idx < 2,
+                vehicleHere: !here.isEmpty,
+                vehicleNext: !next.isEmpty,
+                vehiclesHere: here,
+                vehiclesNext: next
+            )
+        }
+        let vehicles: [VehiclePos] = [
+            VehiclePos(id: "v1", routeNo: hit.routeNo, region: hit.region, express: hit.express,
+                       lowFloor: true, lat: 35.87, lng: 128.59, plate: "4102",
+                       moveDir: "0", seqKind: .at, stopBsId: routeStops.count > 2 ? routeStops[2].id : nil),
+            VehiclePos(id: "v2", routeNo: hit.routeNo, region: hit.region, express: hit.express,
+                       lowFloor: false, lat: 35.868, lng: 128.594, plate: "7318",
+                       moveDir: "0", seqKind: .next, stopBsId: routeStops.count > 4 ? routeStops[4].id : nil),
+        ]
         return RouteUiState(
             routeId: hit.id, routeNo: hit.routeNo, region: hit.region, express: hit.express, title: hit.title,
-            branches: [Branch(routeTCd: nil, label: "전체"), Branch(routeTCd: "3", label: "단축")],
+            branches: [Branch(id: "all", routeTCd: nil, label: "전체"), Branch(id: "3", routeTCd: "3", label: "단축")],
             selectedBranch: nil,
-            stops: routeStops.enumerated().map {
-                RouteStop(id: $0.element.id, seq: $0.offset, name: $0.element.name,
-                          passed: $0.offset < 2, vehicleHere: $0.offset == 2)
-            },
-            vehicles: [VehiclePos(id: "v1", routeNo: hit.routeNo, region: hit.region, express: hit.express,
-                                  lowFloor: true, lat: 35.87, lng: 128.59)],
+            stopsByDir: ["0": dir0],
+            stops: dir0,
+            vehicles: vehicles,
+            followedId: "v1",
             loading: false)
+    }
+
+    static func withFollow(_ state: RouteUiState, vehicleId: String?) -> RouteUiState {
+        var next = state
+        next.followedId = vehicleId
+        let followed = state.vehicles.first { $0.id == vehicleId }
+        next.stopsByDir = Dictionary(uniqueKeysWithValues: state.stopsByDir.map { dir, list in
+            let cut: Int
+            if let f = followed, f.moveDir == dir, let bsId = f.stopBsId,
+               let idx = list.firstIndex(where: { $0.bsId == bsId }) {
+                cut = idx
+            } else {
+                cut = -1
+            }
+            let updated = list.enumerated().map { i, st in
+                RouteStop(
+                    id: st.id, bsId: st.bsId, seq: st.seq, name: st.name,
+                    passed: cut >= 0 && i < cut,
+                    vehicleHere: st.vehicleHere, vehicleNext: st.vehicleNext,
+                    vehiclesHere: st.vehiclesHere, vehiclesNext: st.vehiclesNext
+                )
+            }
+            return (dir, updated)
+        })
+        let firstDir = next.stopsByDir.keys.sorted().first
+        next.stops = firstDir.flatMap { next.stopsByDir[$0] } ?? []
+        return next
     }
 
     static func stop(_ bsId: String) -> StopUiState {
         let s = stops.first { $0.id == bsId } ?? stops[0]
         let arrivals = home.favoriteArrivals["stop-\(s.id)"] ?? arrivalsA
-        return StopUiState(bsId: s.id, name: s.name, region: s.region, arrivals: arrivals, loading: false)
+        return StopUiState(bsId: s.id, name: s.name, region: s.region, arrivals: arrivals,
+                           lat: s.lat, lng: s.lng, loading: false)
     }
 }
 

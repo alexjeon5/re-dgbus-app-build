@@ -1,6 +1,7 @@
 package net.hanggok.dgbus.android
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -24,6 +26,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -43,11 +46,23 @@ import net.hanggok.dgbus.android.ui.FavoriteIds
 import net.hanggok.dgbus.android.ui.GlassPanel
 import net.hanggok.dgbus.android.ui.IconButtonGlass
 
+internal fun stopMapPoint(state: StopUiState): Pair<LatLngD, MapStop>? {
+    val lat = state.lat ?: return null
+    val lng = state.lng ?: return null
+    val label = state.name?.takeIf { it.isNotBlank() } ?: state.bsId
+    return LatLngD(lat, lng) to MapStop(
+        bsId = state.bsId,
+        name = label,
+        lat = lat,
+        lng = lng,
+    )
+}
+
 @Composable
 fun StopScreen(
     store: StopStore,
     favorites: FavoritesStore,
-    onOpenRoute: (String) -> Unit,
+    onOpenRoute: (routeId: String, routeNo: String?) -> Unit,
     onBack: (() -> Unit)? = null,
 ) {
     val state by store.state.collectAsStateWithLifecycle()
@@ -117,6 +132,28 @@ fun StopScreen(
             }
         }
 
+        val stopPoint = remember(state.bsId, state.name, state.lat, state.lng) { stopMapPoint(state) }
+        if (stopPoint != null) {
+            val (center, marker) = stopPoint
+            val mapShape = RoundedCornerShape(DgTokens.Radius.block)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                    .height(160.dp)
+                    .clip(mapShape)
+                    .border(0.5.dp, colors.line, mapShape),
+            ) {
+                NaverMapView(
+                    modifier = Modifier.fillMaxSize(),
+                    center = center,
+                    stops = listOf(marker),
+                    selectedBsId = state.bsId,
+                    minimal = true,
+                )
+            }
+        }
+
         when {
             !state.loaded && state.arrivals.isEmpty() && state.arrivalError == null -> {
                 Box(
@@ -165,7 +202,9 @@ fun StopScreen(
                         ) {
                             ArrivalLine(
                                 row = row,
-                                onClick = row.routeId?.let { id -> { onOpenRoute(id) } },
+                                onClick = row.routeId?.let { id ->
+                                    { onOpenRoute(id, row.routeLabel.takeIf { it.isNotBlank() }) }
+                                },
                             )
                         }
                     }

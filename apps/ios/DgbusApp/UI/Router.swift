@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum Destination: Hashable {
-    case route(String)
+    case route(String, routeNo: String? = nil)
     case stop(String)
 }
 
@@ -13,6 +13,11 @@ final class Router: ObservableObject {
     @Published var showSearch = false
     @Published var showSettings = false
     @Published var wide = false
+    @Published var mapFocus: MapFocus?
+
+    func focusMap(lat: Double, lng: Double) {
+        mapFocus = MapFocus(lat: lat, lng: lng)
+    }
 
     func push(_ d: Destination) {
         if stack.last != d { stack.append(d) }
@@ -42,8 +47,8 @@ final class Router: ObservableObject {
         }
     }
 
-    var topRoute: String? {
-        for d in stack.reversed() { if case .route(let id) = d { return id } }
+    var topRoute: (id: String, routeNo: String?)? {
+        for d in stack.reversed() { if case .route(let id, let routeNo) = d { return (id, routeNo) } }
         return nil
     }
     var topStop: String? {

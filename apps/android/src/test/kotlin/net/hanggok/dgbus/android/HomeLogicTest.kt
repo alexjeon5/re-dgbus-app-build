@@ -2,8 +2,13 @@ package net.hanggok.dgbus.android
 
 import android.Manifest
 import net.hanggok.dgbus.Region
+import net.hanggok.dgbus.store.HomeUiState
 import net.hanggok.dgbus.store.LiveMode
+import net.hanggok.dgbus.store.NearbyStopUi
 import net.hanggok.dgbus.store.PositionBasis
+import net.hanggok.dgbus.store.SearchHit
+import net.hanggok.dgbus.store.SearchKind
+import net.hanggok.dgbus.store.StopUiState
 import net.hanggok.dgbus.store.VehicleUi
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -177,5 +182,68 @@ class HomeLogicTest {
             ),
         )
         assertFalse(isLocationPermissionGranted(emptyMap()))
+    }
+
+    @Test
+    fun stopMapPointRequiresBothCoordinatesAndFallsBackToBsId() {
+        assertNull(stopMapPoint(StopUiState(bsId = "7001", name = "반월당", lat = null, lng = null)))
+        assertNull(stopMapPoint(StopUiState(bsId = "7001", name = "반월당", lat = 35.86, lng = null)))
+        assertNull(stopMapPoint(StopUiState(bsId = "7001", name = "반월당", lat = null, lng = 128.59)))
+
+        val named = stopMapPoint(StopUiState(bsId = "7001", name = "반월당", lat = 35.86, lng = 128.59))
+        assertEquals(
+            LatLngD(35.86, 128.59) to MapStop("7001", "반월당", 35.86, 128.59),
+            named,
+        )
+
+        val unnamed = stopMapPoint(StopUiState(bsId = "7001", name = " ", lat = 35.86, lng = 128.59))
+        assertEquals(
+            LatLngD(35.86, 128.59) to MapStop("7001", "7001", 35.86, 128.59),
+            unnamed,
+        )
+    }
+
+    @Test
+    fun searchHitHelpersExtractRouteNoAndStopCenter() {
+        val routeHit = SearchHit(
+            kind = SearchKind.Route,
+            id = "3000401000",
+            title = "401",
+            subtitle = "갓바위 ↔ 범물동",
+            routeTCd = "3",
+            express = false,
+            region = Region.Daegu,
+        )
+        assertEquals("401", routeNoFromHit(routeHit))
+        assertNull(routeNoFromHit(routeHit.copy(title = "  ")))
+
+        val stopWithPos = SearchHit(
+            kind = SearchKind.Stop,
+            id = "7001001",
+            title = "반월당",
+            subtitle = "401, 급행1",
+            routeTCd = null,
+            express = false,
+            region = Region.Unknown,
+            lat = 35.864,
+            lng = 128.593,
+        )
+        assertEquals(LatLngD(35.864, 128.593), stopCenterFromHit(stopWithPos))
+        assertNull(stopCenterFromHit(stopWithPos.copy(lat = null)))
+        assertNull(stopCenterFromHit(stopWithPos.copy(lng = null)))
+    }
+
+    @Test
+    fun homeUiStateCarriesNearbyStops() {
+        val stop = NearbyStopUi(
+            bsId = "7001001",
+            name = "반월당",
+            lat = 35.864,
+            lng = 128.593,
+            distM = 120,
+            distText = "120m",
+        )
+        val state = HomeUiState(nearbyStops = listOf(stop))
+        assertEquals(listOf(stop), state.nearbyStops)
     }
 }

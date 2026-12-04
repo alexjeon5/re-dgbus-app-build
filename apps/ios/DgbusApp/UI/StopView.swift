@@ -1,3 +1,4 @@
+import MapKit
 import SwiftUI
 
 struct StopView: View {
@@ -38,9 +39,16 @@ private struct StopContent: View {
             .padding(12)
             ScrollView {
                 LazyVStack(spacing: 0) {
+                    if let lat = store.state.lat, let lng = store.state.lng {
+                        StopMiniMap(name: store.state.name, lat: lat, lng: lng,
+                                    color: Tokens.region(store.state.region))
+                            .id("\(lat),\(lng)")
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, 8)
+                    }
                     ForEach(store.state.arrivals) { a in
                         ArrivalRow(arrival: a).padding(.horizontal, 16)
-                            .onTapGesture { router.push(.route(a.routeId)) }
+                            .onTapGesture { router.push(.route(a.routeId, routeNo: a.routeNo)) }
                             .contextMenu {
                                 Button("접근 알림", systemImage: "bell") {
                                     WidgetSync.trackApproach(a, stopId: store.state.bsId, stopName: store.state.name)
@@ -53,5 +61,32 @@ private struct StopContent: View {
         .onChange(of: store.state.arrivals) { _, new in
             WidgetSync.refreshApproaches(new, stopId: store.state.bsId)
         }
+    }
+}
+
+private struct StopMiniMap: View {
+    let name: String
+    let lat: Double
+    let lng: Double
+    let color: Color
+
+    private var coordinate: CLLocationCoordinate2D {
+        CLLocationCoordinate2D(latitude: lat, longitude: lng)
+    }
+
+    private var region: MKCoordinateRegion {
+        MKCoordinateRegion(
+            center: coordinate,
+            span: MKCoordinateSpan(latitudeDelta: 0.004, longitudeDelta: 0.004)
+        )
+    }
+
+    var body: some View {
+        Map(initialPosition: .region(region), interactionModes: []) {
+            Marker(name, coordinate: coordinate)
+                .tint(color)
+        }
+        .frame(height: 160)
+        .clipShape(RoundedRectangle(cornerRadius: Tokens.radiusBlock, style: .continuous))
     }
 }

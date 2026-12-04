@@ -1,6 +1,16 @@
 package net.hanggok.dgbus.store
 
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.asin
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -23,11 +33,34 @@ import net.hanggok.dgbus.model.toLiveSnapshot
  */
 class HomeStore internal constructor(
     feed: LiveFeed,
-    scope: CoroutineScope,
+    private val scope: CoroutineScope,
     private val nearbyRadius: Double = DEFAULT_NEARBY_RADIUS,
+    private val api: net.hanggok.dgbus.api.DgbusApi? = null,
+    private val catalog: StopCatalogCache? = null,
 ) : AutoCloseable {
     private val _state = MutableStateFlow(HomeUiState())
     val state: StateFlow<HomeUiState> = _state.asStateFlow()
+
+    private val fix = MutableStateFlow<Pair<Double, Double>?>(null)
+    private val stopsJob = MutableStateFlow<Job?>(null)
+
+    /** Catalog stops near the last fix (the catalog is downloaded once; no catalog, no list). */
+    private fun refreshNearbyStops() {
+        val cat = catalog ?: return
+        val me = fix.value ?: return
+        val job = scope.launch {
+            val list = try {
+                cat.entries()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                return@launch
+            }
+            val near = nearestStops(list, me.first, me.second)
+            _state.update { it.copy(nearbyStops = near) }
+        }
+        stopsJob.getAndUpdate { job }?.cancel()
+    }
 
     private class Intent(val target: LiveTarget? = null, val started: Boolean = false)
 
@@ -55,7 +88,11 @@ class HomeStore internal constructor(
     override fun close() = stop()
 
     /** A new GPS fix: switches to the Nearby target. */
-    fun onLocation(lat: Double, lng: Double) = moveTo(LiveTarget.Nearby(lat, lng, nearbyRadius), HomeSource.Nearby)
+    fun onLocation(lat: Double, lng: Double) {
+        fix.value = lat to lng
+        refreshNearbyStops()
+        moveTo(LiveTarget.Nearby(lat, lng, nearbyRadius), HomeSource.Nearby)
+    }
 
     /** The map settled on a new view (center and radius in meters): switches to the Area target. */
     fun onMapMoved(lat: Double, lng: Double, r: Double) {
@@ -65,7 +102,7 @@ class HomeStore internal constructor(
         if (r > AREA_ZOOM_OUT_R) {
             intent.update { Intent(null, it.started) }
             binding.sync()
-            _state.value = HomeUiState(source = HomeSource.Area, mode = LiveMode.Zoom, zoom = true)
+            _state.update { it.copy(source = HomeSource.Area, mode = LiveMode.Zoom, zoom = true, vehicles = emptyList()) }
             return
         }
         val nr = maxOf(1.0, kotlin.math.round(minOf(r, AREA_MAX_R)))
@@ -79,7 +116,7 @@ class HomeStore internal constructor(
     private fun moveTo(next: LiveTarget, source: HomeSource) {
         val before = intent.getAndUpdate { Intent(next, it.started) }.target
         val kindChanged = before?.let { it::class != next::class } ?: true
-        if (kindChanged) _state.value = HomeUiState(source = source)
+        if (kindChanged) _state.value = HomeUiState(source = source, nearbyStops = _state.value.nearbyStops)
         // The first intent of a started store opens the subscription; later ones move it.
         binding.sync()
     }
@@ -136,4 +173,34 @@ private fun distanceMeters(lat1: Double, lng1: Double, lat2: Double, lng2: Doubl
     val a = kotlin.math.sin(dLat / 2).let { it * it } +
         kotlin.math.cos(lat1 * rad) * kotlin.math.cos(lat2 * rad) * kotlin.math.sin(dLng / 2).let { it * it }
     return 6_371_000.0 * 2 * kotlin.math.atan2(kotlin.math.sqrt(a), kotlin.math.sqrt(1 - a))
+}
+
+private const val NEAR_STOP_RADIUS_M = 300.0
+private const val NEAR_STOP_MAX = 6
+
+/** Catalog stops within [NEAR_STOP_RADIUS_M] of the point, nearest first (same rule as the web `nearbyStops`). */
+internal fun nearestStops(catalog: List<net.hanggok.dgbus.model.CatalogEntry>, lat: Double, lng: Double): List<NearbyStopUi> {
+    val dLat = NEAR_STOP_RADIUS_M / 111_000.0
+    val dLng = NEAR_STOP_RADIUS_M / (111_000.0 * cos(lat * PI / 180))
+    val out = ArrayList<Pair<Double, net.hanggok.dgbus.model.CatalogEntry>>()
+    for (c in catalog) {
+        if (abs(c.lat - lat) > dLat || abs(c.lng - lng) > dLng) continue
+        val d = haversineM(lat, lng, c.lat, c.lng)
+        if (d <= NEAR_STOP_RADIUS_M) out += d to c
+    }
+    out.sortBy { it.first }
+    return out.take(NEAR_STOP_MAX).map { (d, c) ->
+        val m = d.roundToInt()
+        NearbyStopUi(c.bsId, c.bsNm, c.lat, c.lng, m, if (m < 1000) "${m}m" else "${(m / 100) / 10.0}km")
+    }
+}
+
+private fun haversineM(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
+    val r = 6_371_000.0
+    val p1 = lat1 * PI / 180
+    val p2 = lat2 * PI / 180
+    val dp = p2 - p1
+    val dl = (lng2 - lng1) * PI / 180
+    val a = sin(dp / 2) * sin(dp / 2) + cos(p1) * cos(p2) * sin(dl / 2) * sin(dl / 2)
+    return 2 * r * asin(sqrt(a))
 }

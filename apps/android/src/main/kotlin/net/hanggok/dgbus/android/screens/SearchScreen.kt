@@ -57,11 +57,20 @@ import net.hanggok.dgbus.android.ui.RouteSign
 import net.hanggok.dgbus.android.ui.SectionHeader
 import net.hanggok.dgbus.android.ui.StopRowItem
 
+internal fun routeNoFromHit(hit: SearchHit): String? =
+    hit.title.takeIf { it.isNotBlank() }
+
+internal fun stopCenterFromHit(hit: SearchHit): LatLngD? {
+    val lat = hit.lat ?: return null
+    val lng = hit.lng ?: return null
+    return LatLngD(lat, lng)
+}
+
 @Composable
 fun SearchScreen(
     store: SearchStore,
-    onOpenRoute: (String) -> Unit,
-    onOpenStop: (String) -> Unit,
+    onOpenRoute: (routeId: String, routeNo: String?) -> Unit,
+    onOpenStop: (bsId: String, lat: Double?, lng: Double?) -> Unit,
     onBack: () -> Unit,
 ) {
     val colors = Dg.colors
@@ -80,8 +89,11 @@ fun SearchScreen(
     fun openHit(hit: SearchHit) {
         keyboard?.hide()
         when (hit.kind) {
-            SearchKind.Route -> onOpenRoute(hit.id)
-            SearchKind.Stop -> onOpenStop(hit.id)
+            SearchKind.Route -> onOpenRoute(hit.id, routeNoFromHit(hit))
+            SearchKind.Stop -> {
+                val center = stopCenterFromHit(hit)
+                onOpenStop(hit.id, center?.lat, center?.lng)
+            }
         }
     }
 

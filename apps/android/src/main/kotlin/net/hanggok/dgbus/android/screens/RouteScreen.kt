@@ -35,15 +35,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -52,17 +53,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.first
-import net.hanggok.dgbus.Region
+import net.hanggok.dgbus.store.BranchUi
+import net.hanggok.dgbus.store.LiveMode
 import net.hanggok.dgbus.store.PositionBasis
 import net.hanggok.dgbus.store.RouteStopUi
 import net.hanggok.dgbus.store.RouteStore
-import net.hanggok.dgbus.store.LiveMode
 import net.hanggok.dgbus.store.VehicleUi
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.mutableStateListOf
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sqrt
 import net.hanggok.dgbus.android.ui.Dg
 import net.hanggok.dgbus.android.ui.DgIcons
 import net.hanggok.dgbus.android.ui.DgTokens
@@ -76,21 +72,36 @@ import net.hanggok.dgbus.android.ui.regionColor
 
 private class AutoScrollFlag(var done: Boolean = false)
 
-@Immutable
-private data class StopVehicles(val items: List<VehicleUi>)
-
-private val EmptyStopVehicles = StopVehicles(emptyList())
-
 /** A branch chip: [routeTCd] null = all branches. */
-internal data class BranchChipUi(val routeTCd: String?, val label: String, val selected: Boolean)
+internal data class BranchChipUi(
+    val key: String,
+    val routeTCd: String?,
+    val label: String,
+    val selected: Boolean,
+)
 
-/** Vehicles farther than this from every stop of the direction are not listed inline. */
-internal const val INLINE_MAX_DIST_M = 400.0
+/** One row in the route's vertical stop-and-vehicle list. */
+internal sealed interface RouteListRow {
+    val key: String
+    val passed: Boolean
 
-private fun distM(aLat: Double, aLng: Double, bLat: Double, bLng: Double): Double {
-    val dy = (aLat - bLat) * 111_320.0
-    val dx = (aLng - bLng) * 111_320.0 * cos((aLat + bLat) / 2 * PI / 180)
-    return sqrt(dx * dx + dy * dy)
+    /** A vehicle running toward [targetStopIdx] (seqKind Next), placed before that stop. */
+    data class BetweenStops(
+        override val key: String,
+        val targetStopIdx: Int,
+        val vehicle: VehicleUi,
+        override val passed: Boolean,
+        val isFollowed: Boolean,
+    ) : RouteListRow
+
+    /** A stop row, optionally carrying vehicles standing at it (seqKind At). */
+    data class Stop(
+        override val key: String,
+        val stopIndex: Int,
+        val stop: RouteStopUi,
+        val hereVehicles: List<VehicleUi>,
+        override val passed: Boolean,
+    ) : RouteListRow
 }
 
 /** Direction keys that have stops, in key order. */
@@ -105,34 +116,102 @@ internal fun directionStops(stops: Map<String, List<RouteStopUi>>, dir: String?)
 internal fun directionLabel(stops: List<RouteStopUi>): String =
     stops.lastOrNull()?.name?.takeIf { it.isNotBlank() }?.let { "$it 방면" } ?: ""
 
-/**
- * Assigns every positioned vehicle to the nearest stop (index in [stops]) when one lies within
- * [maxDistM]. The server gives no stop index, so this is a distance guess.
- */
-internal fun assignVehiclesToStops(
-    stops: List<RouteStopUi>,
-    vehicles: List<VehicleUi>,
-    maxDistM: Double = INLINE_MAX_DIST_M,
-): Map<Int, List<VehicleUi>> {
-    if (stops.isEmpty() || vehicles.isEmpty()) return emptyMap()
-    val out = LinkedHashMap<Int, MutableList<VehicleUi>>()
-    for (v in vehicles) {
-        val lat = v.lat ?: continue
-        val lng = v.lng ?: continue
-        var best = -1
-        var bestD = Double.MAX_VALUE
-        for ((i, s) in stops.withIndex()) {
-            val d = distM(lat, lng, s.lat, s.lng)
-            if (d < bestD) { bestD = d; best = i }
-        }
-        if (best >= 0 && bestD <= maxDistM) out.getOrPut(best) { ArrayList() }.add(v)
-    }
-    return out
+/** Vehicles shown on the map for [dir]: those matching [dir] or with unknown moveDir. */
+internal fun vehiclesForMapDirection(vehicles: List<VehicleUi>, dir: String?): List<VehicleUi> =
+    if (dir == null) vehicles else vehicles.filter { it.moveDir == null || it.moveDir == dir }
+
+/** Toggles vehicle follow: tapping the followed vehicle clears follow. */
+internal fun toggleFollowId(currentFollowedId: String?, tappedId: String): String? =
+    if (currentFollowedId == tappedId) null else tappedId
+
+/** Whether a between-stop vehicle row sits behind the followed vehicle and should be dimmed. */
+internal fun isBetweenVehiclePassed(
+    stopPassed: Boolean,
+    prevStopPassed: Boolean,
+    isFollowed: Boolean,
+    followedInSameGap: Boolean,
+    seenFollowedInSameGap: Boolean,
+): Boolean = when {
+    isFollowed -> false
+    stopPassed -> true
+    !prevStopPassed -> false
+    followedInSameGap -> !seenFollowedInSameGap
+    else -> true
 }
 
-/** List position to scroll to: the first stop with a vehicle, else the top. */
-internal fun autoScrollTarget(stops: List<RouteStopUi>, vehicles: List<VehicleUi>): Int =
-    assignVehiclesToStops(stops, vehicles).keys.minOrNull() ?: 0
+private fun resolveDirectionVehicles(
+    ids: List<String>,
+    vehiclesById: Map<String, VehicleUi>,
+    dir: String?,
+): List<VehicleUi> {
+    if (dir == null || ids.isEmpty()) return emptyList()
+    return ids.distinct().mapNotNull { id ->
+        vehiclesById[id]?.takeIf { it.moveDir == dir }
+    }
+}
+
+/**
+ * Builds the flat stop-and-vehicle list for [dir] from the store's `nextIds` / `hereIds`.
+ * Vehicles with a different `moveDir` (or null `moveDir`) are excluded from this list.
+ */
+internal fun buildRouteListRows(
+    stops: List<RouteStopUi>,
+    vehicles: List<VehicleUi>,
+    dir: String?,
+    followedId: String?,
+): List<RouteListRow> {
+    if (stops.isEmpty()) return emptyList()
+    val vehiclesById = vehicles.associateBy { it.id }
+    val rows = ArrayList<RouteListRow>(stops.size + vehicles.size)
+    for ((idx, stop) in stops.withIndex()) {
+        val nextVehicles = resolveDirectionVehicles(stop.nextIds, vehiclesById, dir)
+        val prevPassed = idx > 0 && stops[idx - 1].passed
+        val followedInNext = followedId != null && nextVehicles.any { it.id == followedId }
+        var seenFollowedInNext = false
+        for (v in nextVehicles) {
+            val isFollowed = v.id == followedId
+            val rowPassed = isBetweenVehiclePassed(
+                stopPassed = stop.passed,
+                prevStopPassed = prevPassed,
+                isFollowed = isFollowed,
+                followedInSameGap = followedInNext,
+                seenFollowedInSameGap = seenFollowedInNext,
+            )
+            rows.add(
+                RouteListRow.BetweenStops(
+                    key = "next_${idx}_${v.id}",
+                    targetStopIdx = idx,
+                    vehicle = v,
+                    passed = rowPassed,
+                    isFollowed = isFollowed,
+                ),
+            )
+            if (isFollowed) seenFollowedInNext = true
+        }
+        val hereVehicles = resolveDirectionVehicles(stop.hereIds, vehiclesById, dir)
+        rows.add(
+            RouteListRow.Stop(
+                key = "stop_${stop.bsId}_${idx}",
+                stopIndex = idx,
+                stop = stop,
+                hereVehicles = hereVehicles,
+                passed = stop.passed,
+            ),
+        )
+    }
+    return rows
+}
+
+/** List row index to scroll to: the first row carrying a vehicle, else the top. */
+internal fun autoScrollTarget(rows: List<RouteListRow>): Int {
+    val idx = rows.indexOfFirst { row ->
+        when (row) {
+            is RouteListRow.BetweenStops -> true
+            is RouteListRow.Stop -> row.hereVehicles.isNotEmpty()
+        }
+    }
+    return if (idx >= 0) idx else 0
+}
 
 internal fun routeMapCenter(stops: List<RouteStopUi>, vehicles: List<VehicleUi>): LatLngD? {
     val v = vehicles.firstOrNull { it.lat != null && it.lng != null }
@@ -158,17 +237,28 @@ internal fun routeMapBuses(vehicles: List<VehicleUi>): List<MapBus> = vehicles.m
     )
 }
 
-/** Branch codes seen so far: they must stay selectable after a branch filter hides the others. */
-internal fun mergeBranchCodes(known: List<String>, vehicles: List<VehicleUi>): List<String> {
-    val extra = vehicles.mapNotNull { it.routeTCd }.filter { it !in known }.distinct()
-    return if (extra.isEmpty()) known else (known + extra).sorted()
-}
-
-internal fun branchChips(codes: List<String>, selected: String?, vehicles: List<VehicleUi>): List<BranchChipUi> {
-    if (codes.size < 2) return emptyList()
-    val labels = codes.associateWith { c -> vehicles.firstOrNull { it.routeTCd == c }?.routeNo }
-    return listOf(BranchChipUi(null, "전체", selected == null)) +
-        codes.map { BranchChipUi(it, labels[it] ?: it, selected == it) }
+/** Branch chips from [branches] plus an "all" chip; hidden when fewer than 2 branches exist. */
+internal fun branchChips(
+    branches: List<BranchUi>,
+    selectedRouteTCd: String?,
+    routeNo: String,
+): List<BranchChipUi> {
+    if (branches.size < 2) return emptyList()
+    val fallback = routeNo.takeIf { it.isNotBlank() }
+    val allChip = BranchChipUi(
+        key = "all",
+        routeTCd = null,
+        label = "전체",
+        selected = selectedRouteTCd == null,
+    )
+    return listOf(allChip) + branches.mapIndexed { idx, branch ->
+        BranchChipUi(
+            key = "branch:${branch.routeId}_$idx",
+            routeTCd = branch.routeTCd,
+            label = branch.label.takeIf { it.isNotBlank() } ?: fallback ?: branch.routeId,
+            selected = branch.routeTCd != null && branch.routeTCd == selectedRouteTCd,
+        )
+    }
 }
 
 /** Banner text for a degraded live state; null when the list is fine. */
@@ -191,34 +281,37 @@ fun RouteScreen(
     val dir = pickedDir?.takeIf { it in directions } ?: directions.firstOrNull()
     val stops = remember(state.stops, dir) { directionStops(state.stops, dir) }
 
-    val knownCodes = remember(state.routeId) { mutableStateListOf<String>() }
-    val merged = mergeBranchCodes(knownCodes.toList(), state.vehicles)
-    if (merged.size != knownCodes.size) { knownCodes.clear(); knownCodes.addAll(merged) }
-    val chips = remember(merged, state.routeTCd, state.vehicles) {
-        branchChips(merged, state.routeTCd, state.vehicles)
+    val chips = remember(state.branches, state.routeTCd, state.routeNo) {
+        branchChips(state.branches, state.routeTCd, state.routeNo)
+    }
+
+    val mapVehicles = remember(state.vehicles, dir) { vehiclesForMapDirection(state.vehicles, dir) }
+    val listRows = remember(stops, state.vehicles, dir, state.followedId) {
+        buildRouteListRows(stops, state.vehicles, dir, state.followedId)
     }
 
     val autoScrollFlag = remember(state.routeId, dir, state.routeTCd) { AutoScrollFlag() }
     val initialMapCenter = remember(state.routeId, dir) {
-        mutableStateOf(routeMapCenter(stops, state.vehicles))
+        mutableStateOf(routeMapCenter(stops, mapVehicles))
     }
 
-    val byStop = remember(stops, state.vehicles) { assignVehiclesToStops(stops, state.vehicles) }
     val mapStops = remember(stops) { routeMapStops(stops) }
-    val mapBuses = remember(state.vehicles) { routeMapBuses(state.vehicles) }
+    val mapBuses = remember(mapVehicles) { routeMapBuses(mapVehicles) }
     val polyline = remember(stops) { routePolyline(stops) }
     val banner = routeBanner(state.mode, state.message)
-    val headVehicle = state.vehicles.firstOrNull()
 
     LaunchedEffect(state.routeId, dir, state.routeTCd) {
         if (autoScrollFlag.done) return@LaunchedEffect
         snapshotFlow { latestState.stops }.first { it.isNotEmpty() }
         val current = latestState
-        val cur = directionStops(current.stops, dir ?: routeDirections(current.stops).firstOrNull())
+        val curDir = dir ?: routeDirections(current.stops).firstOrNull()
+        val curStops = directionStops(current.stops, curDir)
+        val curMapVehicles = vehiclesForMapDirection(current.vehicles, curDir)
         if (initialMapCenter.value == null) {
-            initialMapCenter.value = routeMapCenter(cur, current.vehicles)
+            initialMapCenter.value = routeMapCenter(curStops, curMapVehicles)
         }
-        listState.animateScrollToItem(autoScrollTarget(cur, current.vehicles))
+        val curRows = buildRouteListRows(curStops, current.vehicles, curDir, current.followedId)
+        listState.animateScrollToItem(autoScrollTarget(curRows))
         autoScrollFlag.done = true
     }
 
@@ -251,11 +344,11 @@ fun RouteScreen(
                         contentDescription = "뒤로",
                     )
                 }
-                if (headVehicle != null && headVehicle.routeNo.isNotBlank()) {
+                if (state.routeNo.isNotBlank()) {
                     RouteSign(
-                        routeNo = headVehicle.routeNo,
-                        region = headVehicle.region.takeIf { it != Region.Unknown },
-                        express = headVehicle.express,
+                        routeNo = state.routeNo,
+                        region = state.region,
+                        express = state.express,
                     )
                 }
                 Spacer(modifier = Modifier.weight(1f))
@@ -268,7 +361,7 @@ fun RouteScreen(
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(items = chips, key = { it.routeTCd ?: "all" }) { chip ->
+                items(items = chips, key = { it.key }) { chip ->
                     ChipItem(
                         label = chip.label,
                         selected = chip.selected,
@@ -318,6 +411,7 @@ fun RouteScreen(
                 stops = mapStops,
                 polyline = polyline,
                 onStopTap = onOpenStop,
+                onBusTap = { bus -> store.follow(toggleFollowId(state.followedId, bus.id)) },
             )
         }
 
@@ -354,17 +448,43 @@ fun RouteScreen(
                     ),
                 ) {
                     itemsIndexed(
-                        items = stops,
-                        key = { idx, stop -> "${stop.bsId}_$idx" },
-                    ) { idx, stop ->
-                        RouteStopListRow(
-                            bsId = stop.bsId,
-                            stopName = stop.name,
-                            isFirst = idx == 0,
-                            isLast = idx == stops.lastIndex,
-                            vehiclesAtStop = byStop[idx]?.let { StopVehicles(it) } ?: EmptyStopVehicles,
-                            onOpenStop = onOpenStop,
-                        )
+                        items = listRows,
+                        key = { _, row -> row.key },
+                    ) { rowIdx, row ->
+                        val isFirstRow = rowIdx == 0
+                        val isLastRow = rowIdx == listRows.lastIndex
+                        val lineAbovePassed = rowIdx > 0 && listRows[rowIdx - 1].passed
+                        val lineBelowPassed = row.passed
+                        when (row) {
+                            is RouteListRow.BetweenStops -> {
+                                RouteBetweenVehicleRow(
+                                    vehicle = row.vehicle,
+                                    isFollowed = row.isFollowed,
+                                    passed = row.passed,
+                                    isFirstRow = isFirstRow,
+                                    isLastRow = isLastRow,
+                                    lineAbovePassed = lineAbovePassed,
+                                    lineBelowPassed = lineBelowPassed,
+                                    onFollow = { store.follow(toggleFollowId(state.followedId, row.vehicle.id)) },
+                                )
+                            }
+                            is RouteListRow.Stop -> {
+                                RouteStopListRow(
+                                    bsId = row.stop.bsId,
+                                    stopName = row.stop.name,
+                                    isEndpoint = row.stopIndex == 0 || row.stopIndex == stops.lastIndex,
+                                    isFirstRow = isFirstRow,
+                                    isLastRow = isLastRow,
+                                    passed = row.passed,
+                                    lineAbovePassed = lineAbovePassed,
+                                    lineBelowPassed = lineBelowPassed,
+                                    hereVehicles = row.hereVehicles,
+                                    followedId = state.followedId,
+                                    onOpenStop = onOpenStop,
+                                    onFollowVehicle = { id -> store.follow(toggleFollowId(state.followedId, id)) },
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -408,24 +528,145 @@ private fun ChipItem(
     }
 }
 
+@Composable
+private fun RouteBetweenVehicleRow(
+    vehicle: VehicleUi,
+    isFollowed: Boolean,
+    passed: Boolean,
+    isFirstRow: Boolean,
+    isLastRow: Boolean,
+    lineAbovePassed: Boolean,
+    lineBelowPassed: Boolean,
+    onFollow: () -> Unit,
+) {
+    val colors = Dg.colors
+    val normalTrack = colors.fg.copy(alpha = 0.8f)
+    val trackAboveColor = if (lineAbovePassed) colors.passed else normalTrack
+    val trackBelowColor = if (lineBelowPassed) colors.passed else normalTrack
+    val estimate = vehicle.basis == PositionBasis.StopLevel
+    val dotColor = when {
+        isFollowed -> colors.accent
+        passed -> colors.passed
+        else -> regionColor(vehicle.region, vehicle.express, colors)
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min)
+            .heightIn(min = 38.dp)
+            .clip(RoundedCornerShape(DgTokens.Radius.control))
+            .then(if (isFollowed) Modifier.background(colors.accentSoft) else Modifier)
+            .clickable(onClick = onFollow)
+            .padding(end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Canvas(
+            modifier = Modifier
+                .width(32.dp)
+                .fillMaxHeight(),
+        ) {
+            val cx = size.width / 2f
+            val cy = size.height / 2f
+            val lineWidth = 3.dp.toPx()
+
+            if (!isFirstRow) {
+                drawLine(
+                    color = trackAboveColor,
+                    start = Offset(cx, 0f),
+                    end = Offset(cx, cy),
+                    strokeWidth = lineWidth,
+                )
+            }
+            if (!isLastRow) {
+                drawLine(
+                    color = trackBelowColor,
+                    start = Offset(cx, cy),
+                    end = Offset(cx, size.height),
+                    strokeWidth = lineWidth,
+                )
+            }
+
+            val radius = if (isFollowed) 7.dp.toPx() else 6.dp.toPx()
+            if (estimate) {
+                drawCircle(
+                    color = colors.bg,
+                    radius = radius,
+                    center = Offset(cx, cy),
+                )
+                drawCircle(
+                    color = dotColor,
+                    radius = radius,
+                    center = Offset(cx, cy),
+                    style = Stroke(width = 2.dp.toPx()),
+                )
+            } else {
+                drawCircle(
+                    color = dotColor,
+                    radius = radius,
+                    center = Offset(cx, cy),
+                )
+                drawCircle(
+                    color = colors.bg,
+                    radius = radius,
+                    center = Offset(cx, cy),
+                    style = Stroke(width = 2.dp.toPx()),
+                )
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .padding(vertical = 5.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            InlineVehicleBadge(
+                vehicle = vehicle,
+                isFollowed = isFollowed,
+                passed = passed,
+                onClick = null,
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RouteStopListRow(
     bsId: String?,
     stopName: String,
-    isFirst: Boolean,
-    isLast: Boolean,
-    vehiclesAtStop: StopVehicles,
+    isEndpoint: Boolean,
+    isFirstRow: Boolean,
+    isLastRow: Boolean,
+    passed: Boolean,
+    lineAbovePassed: Boolean,
+    lineBelowPassed: Boolean,
+    hereVehicles: List<VehicleUi>,
+    followedId: String?,
     onOpenStop: (String) -> Unit,
+    onFollowVehicle: (String) -> Unit,
 ) {
     val colors = Dg.colors
-    val trackColor = colors.fg.copy(alpha = 0.8f)
-    val dotStrokeColor = colors.fg
-    val isEndpoint = isFirst || isLast
-    val dotFillColor = if (isEndpoint) colors.fg else colors.bg
-    val vehicles = vehiclesAtStop.items
-    val hasVehicle = vehicles.isNotEmpty()
-    val nameColor = colors.fg
+    val normalTrack = colors.fg.copy(alpha = 0.8f)
+    val trackAboveColor = if (lineAbovePassed) colors.passed else normalTrack
+    val trackBelowColor = if (lineBelowPassed) colors.passed else normalTrack
+    val hasVehicle = hereVehicles.isNotEmpty()
+    val hasFollowed = followedId != null && hereVehicles.any { it.id == followedId }
+    val dotFillColor = when {
+        hasFollowed -> colors.accent
+        hasVehicle && !passed -> colors.accent
+        hasVehicle -> colors.passed
+        passed -> colors.bg
+        isEndpoint -> colors.fg
+        else -> colors.bg
+    }
+    val dotStrokeColor = when {
+        hasVehicle -> colors.bg
+        passed -> colors.passed
+        else -> colors.fg
+    }
+    val nameColor = if (passed) colors.muted.copy(alpha = 0.7f) else colors.fg
 
     Row(
         modifier = Modifier
@@ -446,17 +687,17 @@ private fun RouteStopListRow(
             val cy = size.height / 2f
             val lineWidth = 3.dp.toPx()
 
-            if (!isFirst) {
+            if (!isFirstRow) {
                 drawLine(
-                    color = trackColor,
+                    color = trackAboveColor,
                     start = Offset(cx, 0f),
                     end = Offset(cx, cy),
                     strokeWidth = lineWidth,
                 )
             }
-            if (!isLast) {
+            if (!isLastRow) {
                 drawLine(
-                    color = trackColor,
+                    color = trackBelowColor,
                     start = Offset(cx, cy),
                     end = Offset(cx, size.height),
                     strokeWidth = lineWidth,
@@ -465,12 +706,12 @@ private fun RouteStopListRow(
 
             val radius = if (hasVehicle) 6.5.dp.toPx() else 5.5.dp.toPx()
             drawCircle(
-                color = if (hasVehicle) colors.accent else dotFillColor,
+                color = dotFillColor,
                 radius = radius,
                 center = Offset(cx, cy),
             )
             drawCircle(
-                color = if (hasVehicle) colors.bg else dotStrokeColor,
+                color = dotStrokeColor,
                 radius = radius,
                 center = Offset(cx, cy),
                 style = Stroke(width = 2.dp.toPx()),
@@ -487,7 +728,7 @@ private fun RouteStopListRow(
                 text = stopName,
                 color = nameColor,
                 fontSize = DgTokens.Type.bodySize,
-                fontWeight = if (hasVehicle) DgTokens.Type.strongWeight else FontWeight.Normal,
+                fontWeight = if (hasVehicle && !passed) DgTokens.Type.strongWeight else FontWeight.Normal,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -497,8 +738,13 @@ private fun RouteStopListRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    vehicles.forEach { vehicle ->
-                        InlineVehicleBadge(vehicle = vehicle)
+                    hereVehicles.forEach { vehicle ->
+                        InlineVehicleBadge(
+                            vehicle = vehicle,
+                            isFollowed = vehicle.id == followedId,
+                            passed = passed,
+                            onClick = { onFollowVehicle(vehicle.id) },
+                        )
                     }
                 }
             }
@@ -507,20 +753,34 @@ private fun RouteStopListRow(
 }
 
 @Composable
-private fun InlineVehicleBadge(vehicle: VehicleUi) {
+private fun InlineVehicleBadge(
+    vehicle: VehicleUi,
+    isFollowed: Boolean,
+    passed: Boolean,
+    onClick: (() -> Unit)?,
+) {
     val colors = Dg.colors
-    val dotColor = regionColor(
-        region = vehicle.region,
-        express = vehicle.express,
-        colors = colors,
-    )
+    val dotColor = if (isFollowed) {
+        colors.accent
+    } else {
+        regionColor(
+            region = vehicle.region,
+            express = vehicle.express,
+            colors = colors,
+        )
+    }
     val badgeShape = RoundedCornerShape(DgTokens.Radius.sign)
+    val bgColor = if (isFollowed) colors.accentSoft else colors.bg2
+    val borderWidth = if (isFollowed) 1.5.dp else 0.5.dp
+    val borderColor = if (isFollowed) colors.accent else colors.line
 
     Row(
         modifier = Modifier
             .clip(badgeShape)
-            .background(colors.bg2)
-            .border(0.5.dp, colors.line, badgeShape)
+            .then(if (passed && !isFollowed) Modifier.alpha(0.55f) else Modifier)
+            .background(bgColor)
+            .border(borderWidth, borderColor, badgeShape)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(horizontal = 7.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -539,7 +799,11 @@ private fun InlineVehicleBadge(vehicle: VehicleUi) {
         val plateText = vehicle.plate.takeIf { it.isNotBlank() } ?: vehicle.routeNo
         Text(
             text = plateText,
-            color = if (estimate) colors.muted else colors.fg,
+            color = when {
+                isFollowed -> colors.accent
+                estimate -> colors.muted
+                else -> colors.fg
+            },
             fontSize = DgTokens.Type.chipSize,
             fontWeight = DgTokens.Type.strongWeight,
             maxLines = 1,

@@ -10,7 +10,7 @@ import org.junit.Test
 
 class StoreRegistryTest {
 
-    private class FakeStore(val id: String) {
+    private class FakeStore(val id: String, val routeNo: String? = null) {
         var startCount = 0
         var stopCount = 0
         var running = false
@@ -172,5 +172,24 @@ class StoreRegistryTest {
         assertEquals(1, runningA.stopCount)
         assertEquals(1, runningB.stopCount)
         assertEquals(1, stoppedC.stopCount)
+    }
+
+    @Test
+    fun routeNoHintPassedToFactoryAndRefreshedAfterEviction() {
+        val registry = newRegistry()
+
+        val created = registry.getOrCreate("r1") { FakeStore("r1", "401") }
+        assertEquals("401", created.routeNo)
+
+        val acquired = registry.acquire("r1") { FakeStore("r1", "ignored") }
+        assertSame(created, acquired)
+        assertEquals("401", acquired.routeNo)
+
+        registry.release("r1")
+        registry.retainOnly(emptySet())
+
+        val recreated = registry.acquire("r1") { FakeStore("r1", "급행1") }
+        assertNotSame(created, recreated)
+        assertEquals("급행1", recreated.routeNo)
     }
 }

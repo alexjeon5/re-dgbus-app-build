@@ -72,7 +72,7 @@ class SearchStore internal constructor(
         subtitle = listOfNotNull(stNm, edNm).filter { it.isNotBlank() }.joinToString(" ↔ ").ifEmpty { null },
         routeTCd = routeTCd,
         express = isExpressCode(routeTCd),
-        region = Region.Unknown,
+        region = regionOfRouteTCd(routeTCd),
     )
 
     private fun CatalogStop.toHit() = SearchHit(
@@ -83,6 +83,8 @@ class SearchStore internal constructor(
         routeTCd = null,
         express = false,
         region = Region.Unknown,
+        lat = lat.takeIf { it != 0.0 || lng != 0.0 },
+        lng = lng.takeIf { lat != 0.0 || it != 0.0 },
     )
 
     private companion object {

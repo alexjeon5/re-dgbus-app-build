@@ -285,10 +285,12 @@ fun StopRowItem(
     name: String,
     subtitle: String? = null,
     distanceM: Int? = null,
+    distanceText: String? = null,
     onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = Dg.colors
+    val distLabel = distanceText?.takeIf { it.isNotBlank() } ?: distanceM?.let(::formatDistance)
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -326,9 +328,9 @@ fun StopRowItem(
                 )
             }
         }
-        if (distanceM != null) {
+        if (distLabel != null) {
             Text(
-                text = formatDistance(distanceM),
+                text = distLabel,
                 color = colors.muted,
                 fontSize = DgTokens.Type.smallSize,
                 fontWeight = DgTokens.Type.strongWeight,

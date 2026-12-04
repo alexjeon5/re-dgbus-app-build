@@ -3,6 +3,7 @@ import SwiftUI
 
 @main
 struct DgbusApp: App {
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var env = AppEnvironment()
 
     var body: some Scene {
@@ -15,6 +16,14 @@ struct DgbusApp: App {
                 .environmentObject(env.backend.auth)
                 .preferredColorScheme(env.scheme)
                 .onOpenURL { env.router.open(url: $0) }
+                .onChange(of: scenePhase) { _, next in
+                    switch next {
+                    case .active: env.backend.onForeground()
+                    case .background: env.backend.onBackground()
+                    case .inactive: break
+                    @unknown default: break
+                    }
+                }
         }
     }
 }

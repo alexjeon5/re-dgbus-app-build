@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -26,6 +27,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleStartEffect
@@ -79,7 +81,7 @@ fun AppRoot(dgbus: Dgbus) {
                 .navigationBarsPadding()
                 .padding(bottom = 16.dp, start = 16.dp, end = 16.dp),
         ) {
-            ReconnectBanner()
+            ReconnectBanner(onRetry = { dgbus.retryNow() })
         }
     }
 }
@@ -148,7 +150,7 @@ private fun PaneContent(
                 HomeDestination(
                     vm = vm,
                     favorites = dgbus.favorites,
-                    onOpenRoute = { routeId -> vm.push(Dest.Route(routeId)) },
+                    onOpenRoute = { routeId, routeNo -> vm.push(Dest.Route(routeId, routeNo)) },
                     onOpenStop = { bsId -> vm.push(Dest.Stop(bsId)) },
                     onOpenSearch = { vm.push(Dest.Search) },
                     onOpenSettings = { vm.push(Dest.Settings) },
@@ -175,6 +177,7 @@ private fun PaneContent(
                         RouteDestination(
                             vm = vm,
                             routeId = dest.id,
+                            routeNo = dest.routeNo,
                             onOpenStop = { bsId -> vm.push(Dest.Stop(bsId)) },
                             onBack = onBack,
                         )
@@ -184,7 +187,7 @@ private fun PaneContent(
                             vm = vm,
                             bsId = dest.id,
                             favorites = dgbus.favorites,
-                            onOpenRoute = { routeId -> vm.push(Dest.Route(routeId)) },
+                            onOpenRoute = { routeId, routeNo -> vm.push(Dest.Route(routeId, routeNo)) },
                             onBack = onBack,
                         )
                     }
@@ -192,8 +195,13 @@ private fun PaneContent(
                         val searchStore = remember(vm) { vm.searchStore() }
                         SearchScreen(
                             store = searchStore,
-                            onOpenRoute = { routeId -> vm.push(Dest.Route(routeId)) },
-                            onOpenStop = { bsId -> vm.push(Dest.Stop(bsId)) },
+                            onOpenRoute = { routeId, routeNo -> vm.push(Dest.Route(routeId, routeNo)) },
+                            onOpenStop = { bsId, lat, lng ->
+                                if (lat != null && lng != null) {
+                                    vm.focusMap(lat, lng)
+                                }
+                                vm.push(Dest.Stop(bsId))
+                            },
                             onBack = onBack,
                         )
                     }
@@ -214,12 +222,13 @@ private fun PaneContent(
 private fun HomeDestination(
     vm: NavViewModel,
     favorites: FavoritesStore,
-    onOpenRoute: (String) -> Unit,
+    onOpenRoute: (String, String?) -> Unit,
     onOpenStop: (String) -> Unit,
     onOpenSearch: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     val homeStore = remember(vm) { vm.homeStore() }
+    val mapFocus by vm.mapFocus.collectAsStateWithLifecycle()
     LifecycleStartEffect(vm) {
         vm.acquireHome()
         onStopOrDispose {
@@ -233,6 +242,8 @@ private fun HomeDestination(
         onOpenStop = onOpenStop,
         onOpenSearch = onOpenSearch,
         onOpenSettings = onOpenSettings,
+        mapFocus = mapFocus,
+        onClearMapFocus = { vm.clearMapFocus() },
     )
 }
 
@@ -240,12 +251,13 @@ private fun HomeDestination(
 private fun RouteDestination(
     vm: NavViewModel,
     routeId: String,
+    routeNo: String?,
     onOpenStop: (String) -> Unit,
     onBack: (() -> Unit)?,
 ) {
-    val routeStore = remember(vm, routeId) { vm.routeStore(routeId) }
+    val routeStore = remember(vm, routeId) { vm.routeStore(routeId, routeNo) }
     LifecycleStartEffect(vm, routeId) {
-        vm.acquireRoute(routeId)
+        vm.acquireRoute(routeId, routeNo)
         onStopOrDispose {
             vm.releaseRoute(routeId)
         }
@@ -262,7 +274,7 @@ private fun StopDestination(
     vm: NavViewModel,
     bsId: String,
     favorites: FavoritesStore,
-    onOpenRoute: (String) -> Unit,
+    onOpenRoute: (String, String?) -> Unit,
     onBack: (() -> Unit)?,
 ) {
     val stopStore = remember(vm, bsId) { vm.stopStore(bsId) }
@@ -281,7 +293,7 @@ private fun StopDestination(
 }
 
 @Composable
-private fun ReconnectBanner() {
+private fun ReconnectBanner(onRetry: () -> Unit) {
     val colors = Dg.colors
     GlassPanel(
         modifier = Modifier,
@@ -289,7 +301,9 @@ private fun ReconnectBanner() {
         strong = true,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+            modifier = Modifier
+                .clickable(role = Role.Button, onClick = onRetry)
+                .padding(horizontal = 14.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {

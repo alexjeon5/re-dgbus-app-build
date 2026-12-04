@@ -43,6 +43,15 @@ interface LiveFeed {
 
     /** Opens a subscription. Collecting `updates` is optional; call `close()` to end it. */
     fun open(target: LiveTarget): LiveSubscription
+
+    /** Reconnect right now instead of waiting for the backoff. Default: nothing. */
+    fun retryNow() {}
+
+    /** The app came to the foreground: reconnect / re-sync if needed. Default: nothing. */
+    fun onForeground() {}
+
+    /** The app went to the background. Default: nothing. */
+    fun onBackground() {}
 }
 
 interface LiveSubscription {

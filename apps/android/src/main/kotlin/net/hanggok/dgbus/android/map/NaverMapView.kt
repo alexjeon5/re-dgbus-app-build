@@ -89,6 +89,7 @@ data class MapStop(val bsId: String, val name: String, val lat: Double, val lng:
 
 private val DefaultDaeguCenter = LatLngD(35.8714, 128.6014)
 private const val DefaultZoom = 14.5
+private const val MinimalZoom = 16.0
 
 internal fun shouldForwardCameraIdle(firstIdleConsumed: Boolean, programmatic: Boolean): Boolean =
     firstIdleConsumed && !programmatic
@@ -110,6 +111,7 @@ fun NaverMapView(
     onStopTap: (String) -> Unit = {},
     onBusTap: (MapBus) -> Unit = {},
     recenterRequest: Int = 0,
+    minimal: Boolean = false,
 ) {
     val context = LocalContext.current
     val colors = Dg.colors
@@ -142,6 +144,7 @@ fun NaverMapView(
             selectedBsId = selectedBsId,
             onStopTap = onStopTap,
             onBusTap = onBusTap,
+            minimal = minimal,
         )
         return
     }
@@ -158,6 +161,7 @@ fun NaverMapView(
             selectedBsId = selectedBsId,
             onStopTap = onStopTap,
             onBusTap = onBusTap,
+            minimal = minimal,
         )
         return
     }
@@ -236,7 +240,8 @@ fun NaverMapView(
             mapView.getMapAsync { map ->
                 if (destroyed) return@getMapAsync
                 val initial = currentCenter ?: DefaultDaeguCenter
-                map.cameraPosition = CameraPosition(LatLng(initial.lat, initial.lng), DefaultZoom)
+                val initialZoom = if (minimal) MinimalZoom else DefaultZoom
+                map.cameraPosition = CameraPosition(LatLng(initial.lat, initial.lng), initialZoom)
                 map.uiSettings.apply {
                     isCompassEnabled = false
                     isScaleBarEnabled = false
@@ -244,28 +249,33 @@ fun NaverMapView(
                     isLocationButtonEnabled = false
                     isIndoorLevelPickerEnabled = false
                     isTiltGesturesEnabled = false
-                }
-                map.addOnCameraChangeListener { reason, _ ->
-                    if (reason == CameraUpdate.REASON_GESTURE) {
-                        idleGate.programmaticMove = false
+                    if (minimal) {
+                        isRotateGesturesEnabled = false
                     }
                 }
-                map.addOnCameraIdleListener {
-                    val forward = shouldForwardCameraIdle(
-                        firstIdleConsumed = idleGate.firstIdleConsumed,
-                        programmatic = idleGate.programmaticMove,
-                    )
-                    idleGate.firstIdleConsumed = true
-                    idleGate.programmaticMove = false
-                    if (forward) {
-                        val target = map.cameraPosition.target
-                        val bounds = map.contentBounds
-                        val radiusM = if (bounds.isValid) {
-                            target.distanceTo(bounds.northEast).coerceIn(100.0, 50_000.0)
-                        } else {
-                            1000.0
+                if (!minimal) {
+                    map.addOnCameraChangeListener { reason, _ ->
+                        if (reason == CameraUpdate.REASON_GESTURE) {
+                            idleGate.programmaticMove = false
                         }
-                        currentOnCameraIdle(target.latitude, target.longitude, radiusM)
+                    }
+                    map.addOnCameraIdleListener {
+                        val forward = shouldForwardCameraIdle(
+                            firstIdleConsumed = idleGate.firstIdleConsumed,
+                            programmatic = idleGate.programmaticMove,
+                        )
+                        idleGate.firstIdleConsumed = true
+                        idleGate.programmaticMove = false
+                        if (forward) {
+                            val target = map.cameraPosition.target
+                            val bounds = map.contentBounds
+                            val radiusM = if (bounds.isValid) {
+                                target.distanceTo(bounds.northEast).coerceIn(100.0, 50_000.0)
+                            } else {
+                                1000.0
+                            }
+                            currentOnCameraIdle(target.latitude, target.longitude, radiusM)
+                        }
                     }
                 }
                 lastAppliedCenter = currentCenter
@@ -301,7 +311,7 @@ fun NaverMapView(
         map.isNightModeEnabled = isDark
     }
 
-    LaunchedEffect(naverMap, center, recenterRequest) {
+    LaunchedEffect(naverMap, center, recenterRequest, minimal) {
         val map = naverMap ?: return@LaunchedEffect
         val target = center ?: return@LaunchedEffect
         val explicitRecenter = recenterRequest != lastRecenterRequest
@@ -309,7 +319,7 @@ fun NaverMapView(
             lastAppliedCenter = target
             lastRecenterRequest = recenterRequest
             idleGate.programmaticMove = true
-            val targetZoom = max(map.cameraPosition.zoom, 15.0)
+            val targetZoom = if (minimal) MinimalZoom else max(map.cameraPosition.zoom, 15.0)
             map.moveCamera(
                 CameraUpdate.scrollAndZoomTo(LatLng(target.lat, target.lng), targetZoom)
                     .animate(CameraAnimation.Easing),
@@ -646,6 +656,7 @@ private fun MapPlaceholder(
     selectedBsId: String?,
     onStopTap: (String) -> Unit,
     onBusTap: (MapBus) -> Unit,
+    minimal: Boolean = false,
 ) {
     val colors = Dg.colors
     Box(
@@ -668,90 +679,121 @@ private fun MapPlaceholder(
             }
         }
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
-                top = 96.dp,
-                bottom = 260.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            if (buses.isNotEmpty()) {
-                item(key = "hdr-buses") {
-                    SectionHeader("운행 버스 ${buses.size}")
-                }
-                items(buses, key = { "bus-${it.id}" }) { bus ->
-                    Row(
+        if (minimal) {
+            val stop = stops.firstOrNull { it.bsId == selectedBsId } ?: stops.firstOrNull()
+            if (stop != null) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = 16.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(colors.bg.copy(alpha = 0.9f))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(colors.bg.copy(alpha = 0.85f))
-                            .clickable { onBusTap(bus) }
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(10.dp)
-                                .clip(CircleShape)
-                                .background(vehicleMarkerColor(bus.region, bus.express, colors)),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        RouteSign(
-                            routeNo = bus.routeNo,
-                            region = bus.region,
-                            express = bus.express,
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = bus.plate ?: bus.id,
-                            color = colors.fg,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(colors.accent),
+                    )
+                    Text(
+                        text = stop.name,
+                        color = colors.fg,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
-
-            if (stops.isNotEmpty()) {
-                item(key = "hdr-stops") {
-                    Spacer(Modifier.height(6.dp))
-                    SectionHeader("정류장 ${stops.size}")
-                }
-                items(stops, key = { "stop-${it.bsId}" }) { stop ->
-                    val isSelected = stop.bsId == selectedBsId
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(
-                                if (isSelected) colors.accentSoft else colors.bg.copy(alpha = 0.85f),
-                            )
-                            .clickable { onStopTap(stop.bsId) }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 96.dp,
+                    bottom = 260.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (buses.isNotEmpty()) {
+                    item(key = "hdr-buses") {
+                        SectionHeader("운행 버스 ${buses.size}")
+                    }
+                    items(buses, key = { "bus-${it.id}" }) { bus ->
+                        Row(
                             modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(if (isSelected) colors.accent else colors.muted),
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = stop.name,
-                            color = colors.fg,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(colors.bg.copy(alpha = 0.85f))
+                                .clickable { onBusTap(bus) }
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .clip(CircleShape)
+                                    .background(vehicleMarkerColor(bus.region, bus.express, colors)),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            RouteSign(
+                                routeNo = bus.routeNo,
+                                region = bus.region,
+                                express = bus.express,
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                text = bus.plate ?: bus.id,
+                                color = colors.fg,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+
+                if (stops.isNotEmpty()) {
+                    item(key = "hdr-stops") {
+                        Spacer(Modifier.height(6.dp))
+                        SectionHeader("정류장 ${stops.size}")
+                    }
+                    items(stops, key = { "stop-${it.bsId}" }) { stop ->
+                        val isSelected = stop.bsId == selectedBsId
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    if (isSelected) colors.accentSoft else colors.bg.copy(alpha = 0.85f),
+                                )
+                                .clickable { onStopTap(stop.bsId) }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isSelected) colors.accent else colors.muted),
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                text = stop.name,
+                                color = colors.fg,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
                 }
             }

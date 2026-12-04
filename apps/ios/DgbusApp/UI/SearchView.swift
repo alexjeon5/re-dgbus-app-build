@@ -32,7 +32,8 @@ private struct SearchContent: View {
             List {
                 ForEach(store.state.routes) { r in
                     Button {
-                        router.push(.route(r.id)); router.showSearch = false
+                        router.push(.route(r.id, routeNo: r.routeNo))
+                        router.showSearch = false
                     } label: {
                         HStack(spacing: 12) {
                             RouteSign(no: r.routeNo, region: r.region, express: r.express)
@@ -42,7 +43,11 @@ private struct SearchContent: View {
                 }
                 ForEach(store.state.stops) { s in
                     Button {
-                        router.push(.stop(s.id)); router.showSearch = false
+                        if let lat = s.lat, let lng = s.lng {
+                            router.focusMap(lat: lat, lng: lng)
+                        }
+                        router.push(.stop(s.id))
+                        router.showSearch = false
                     } label: {
                         HStack(spacing: 12) {
                             Circle().fill(Tokens.region(s.region)).frame(width: 10, height: 10)

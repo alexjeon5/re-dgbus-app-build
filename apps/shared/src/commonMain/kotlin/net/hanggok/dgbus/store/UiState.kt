@@ -48,6 +48,11 @@ data class BranchUi(
     val routeId: String,
     val mode: LiveMode,
     val message: String,
+    /** Official route type of this branch (route search), null until looked up. Pass it to `selectBranch`. */
+    val routeTCd: String? = null,
+    /** Short direction text from `routeNm` ("덕곡방면(서촌로경유-상행)"), "" when unknown. */
+    val label: String = "",
+    val express: Boolean = false,
 )
 
 /** One vehicle on a map or in a list. */
@@ -78,6 +83,27 @@ data class VehicleUi(
     val approaching: Boolean?,
     /** Nearby only: false = outside the radius, listed as an approaching bus. */
     val inRadius: Boolean?,
+    /** `moveDir` of the server ("0"/"1"): key into [RouteUiState.stops]. Null when absent. */
+    val moveDir: String? = null,
+    /** Stop sequence number in this vehicle's own branch (routeId); see [seqKind]. */
+    val seq: Int? = null,
+    val seqKind: SeqKind? = null,
+    /** bsId of the stop [seq] points to, resolved in this vehicle's own branch (route screen only). */
+    val stopBsId: String? = null,
+)
+
+/** Whether a vehicle stands at a stop (`At`, stop-level fix) or runs toward it (`Next`, precise fix). */
+enum class SeqKind { At, Next }
+
+/** A catalog stop near the user (Home list). */
+data class NearbyStopUi(
+    val bsId: String,
+    val name: String,
+    val lat: Double,
+    val lng: Double,
+    val distM: Int,
+    /** "120m", "1.2km". */
+    val distText: String,
 )
 
 enum class HomeSource { None, Nearby, Area }
@@ -94,6 +120,8 @@ data class HomeUiState(
     /** Sorted by distance, nearest first. */
     val vehicles: List<VehicleUi> = emptyList(),
     val updatedAt: Double? = null,
+    /** Catalog stops within max(100, 300) m of the last GPS fix, nearest first, at most 6. Empty without a fix or catalog. */
+    val nearbyStops: List<NearbyStopUi> = emptyList(),
 )
 
 /** A stop of the route, for the stop list. */
@@ -103,6 +131,16 @@ data class RouteStopUi(
     val seq: Int,
     val lat: Double,
     val lng: Double,
+    /** Behind the followed vehicle (see [RouteStore.follow]) in its direction: dim it. */
+    val passed: Boolean = false,
+    /** A vehicle of this direction is standing at this stop (seqKind At). */
+    val vehicleHere: Boolean = false,
+    /** A vehicle of this direction runs toward this stop (seqKind Next, the stop before it). */
+    val vehicleNext: Boolean = false,
+    /** Ids of the vehicles counted in [vehicleHere]. */
+    val hereIds: List<String> = emptyList(),
+    /** Ids of the vehicles counted in [vehicleNext]. */
+    val nextIds: List<String> = emptyList(),
 )
 
 data class RouteUiState(
@@ -118,6 +156,13 @@ data class RouteUiState(
     /** `routeInfo` failed (the live part still works). */
     val infoError: String? = null,
     val updatedAt: Double? = null,
+    /** Route number: from the hint given to `routeStore(routeId, routeNo)`, else from the first vehicle; "" until known. */
+    val routeNo: String = "",
+    val express: Boolean = false,
+    /** From the vehicles' `co`, else from the official `routeTCd` of the branches; Unknown if neither. */
+    val region: Region = Region.Unknown,
+    /** Vehicle chosen with `RouteStore.follow`; null = none. */
+    val followedId: String? = null,
 )
 
 /** One arrival row of a stop. */
@@ -151,6 +196,9 @@ data class StopUiState(
     val arrivalError: String? = null,
     val loaded: Boolean = false,
     val updatedAt: Double? = null,
+    /** Position of the stop for the small map; null until the lookup found it. */
+    val lat: Double? = null,
+    val lng: Double? = null,
 )
 
 enum class SearchKind { Route, Stop }
@@ -163,8 +211,11 @@ data class SearchHit(
     val subtitle: String?,
     val routeTCd: String?,
     val express: Boolean,
-    /** Routes carry no operator code in the search result: Unknown. */
+    /** Routes: derived from the official `routeTCd` (G/91 Gyeongsan, Y/93 Yeongcheon, 1-4/6/7 Daegu), else Unknown. Stops: Unknown. */
     val region: Region,
+    /** Stops only: tap centers the map here. */
+    val lat: Double? = null,
+    val lng: Double? = null,
 )
 
 data class SearchUiState(
@@ -197,9 +248,28 @@ internal fun Vehicle.isExpress(hintTCd: String? = null): Boolean {
     return if (code != null) isExpressCode(code) else expressByName(routeNo)
 }
 
+/** Region of an official `routeTCd` (never of a route number): G/91 Gyeongsan, Y/93 Yeongcheon, Daegu types 1-4/6/7; others (Chilgok C/92...) Unknown. */
+internal fun regionOfRouteTCd(routeTCd: String?): Region = when (routeTCd) {
+    "G", "91" -> Region.Gyeongsan
+    "Y", "93" -> Region.Yeongcheon
+    "1", "2", "3", "4", "6", "7" -> Region.Daegu
+    else -> Region.Unknown
+}
+
 internal fun Vehicle.toUi(hintTCd: String? = null): VehicleUi {
     val fix = chunks.lastOrNull { it.v.isNotEmpty() }?.v?.last()
     val pos = fix ?: stopPos
+    // Same rule as the web tracker: a precise chunk names the NEXT stop (dstBsSeq); a stop-level fix stands AT `seq`.
+    val nextSeq = chunks.lastOrNull { it.dstBsSeq != null }?.dstBsSeq
+    val kind: SeqKind?
+    val stopSeq: Int?
+    if (fix != null) {
+        stopSeq = nextSeq ?: seq
+        kind = if (stopSeq != null) SeqKind.Next else null
+    } else {
+        stopSeq = seq
+        kind = if (seq != null) SeqKind.At else null
+    }
     return VehicleUi(
         id = id,
         plate = vhcNo2?.takeIf { it.isNotBlank() } ?: vhcNo.orEmpty(),
@@ -220,6 +290,9 @@ internal fun Vehicle.toUi(hintTCd: String? = null): VehicleUi {
         distM = distM,
         approaching = approaching,
         inRadius = inRadius,
+        moveDir = moveDir,
+        seq = stopSeq,
+        seqKind = kind,
     )
 }
 

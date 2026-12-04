@@ -133,7 +133,7 @@ class LiveHub(
     }
 
     /** Wakes the hub from an auth pause, a reconnect backoff or the polling wait and reconnects at once. */
-    fun retryNow() {
+    override fun retryNow() {
         retryEpoch.update { it + 1 }
     }
 
@@ -141,12 +141,12 @@ class LiveHub(
      * The app came to the foreground: when nothing was received for longer than the dead-connection limit by the
      * wall clock (a monotonic mark does not count while the device sleeps), the socket is dropped and rebuilt.
      */
-    fun onForeground() {
+    override fun onForeground() {
         commands.trySend(Cmd.Foreground)
     }
 
     /** The app went to the background. The hub keeps its socket; stores are expected to `stop()` their subscriptions. */
-    fun onBackground() {}
+    override fun onBackground() {}
 
     override fun open(target: LiveTarget): LiveSubscription {
         val handle = Handle(target)

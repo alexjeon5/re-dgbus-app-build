@@ -76,6 +76,7 @@ import net.hanggok.dgbus.store.PositionBasis
 import net.hanggok.dgbus.store.VehicleUi
 import net.hanggok.dgbus.store.FavoritesStore
 import net.hanggok.dgbus.store.HomeStore
+import net.hanggok.dgbus.android.nav.MapFocus
 import net.hanggok.dgbus.android.ui.Dg
 import net.hanggok.dgbus.android.ui.DgIcons
 import net.hanggok.dgbus.android.ui.DgTokens
@@ -85,6 +86,7 @@ import net.hanggok.dgbus.android.ui.IconButtonGlass
 import net.hanggok.dgbus.android.ui.SectionHeader
 import net.hanggok.dgbus.android.ui.LowFloorMark
 import net.hanggok.dgbus.android.ui.RouteSign
+import net.hanggok.dgbus.android.ui.StopRowItem
 
 internal enum class SheetState { Collapsed, Peek, Expanded }
 
@@ -195,10 +197,12 @@ internal fun homeStatusText(zoom: Boolean, mode: LiveMode, message: String): Str
 fun HomeScreen(
     store: HomeStore,
     favorites: FavoritesStore,
-    onOpenRoute: (routeId: String) -> Unit,
+    onOpenRoute: (routeId: String, routeNo: String?) -> Unit,
     onOpenStop: (bsId: String) -> Unit,
     onOpenSearch: () -> Unit,
     onOpenSettings: () -> Unit,
+    mapFocus: MapFocus? = null,
+    onClearMapFocus: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val colors = Dg.colors
@@ -207,8 +211,9 @@ fun HomeScreen(
     val uiState by store.state.collectAsStateWithLifecycle()
     val favItems by favorites.items.collectAsStateWithLifecycle()
 
-    var mapCenter by remember { mutableStateOf<LatLngD?>(null) }
+    var mapCenter by remember { mutableStateOf(mapFocus?.let { LatLngD(it.lat, it.lng) }) }
     var recenterRequest by remember { mutableIntStateOf(0) }
+    var appliedFocusSeq by remember { mutableIntStateOf(mapFocus?.seq ?: 0) }
     var locating by remember { mutableStateOf(false) }
     var fixReceived by remember { mutableStateOf(false) }
     var defaultScanSent by remember { mutableStateOf(false) }
@@ -266,11 +271,26 @@ fun HomeScreen(
     }
 
     LaunchedEffect(Unit) {
-        if (hasLocationPermission(context)) {
+        val initialFocus = mapFocus
+        if (initialFocus != null) {
+            defaultScanSent = true
+            store.onMapMoved(initialFocus.lat, initialFocus.lng, DefaultScanRadiusM)
+        } else if (hasLocationPermission(context)) {
             fetchLocation(moveCamera = true)
         } else {
             // No permission yet: the map's first idle is not forwarded, so scan the default centre.
             scanDefaultCentre()
+        }
+    }
+
+    LaunchedEffect(mapFocus?.seq) {
+        val focus = mapFocus ?: return@LaunchedEffect
+        if (focus.seq != appliedFocusSeq) {
+            appliedFocusSeq = focus.seq
+            defaultScanSent = true
+            mapCenter = LatLngD(focus.lat, focus.lng)
+            recenterRequest += 1
+            store.onMapMoved(focus.lat, focus.lng, DefaultScanRadiusM)
         }
     }
 
@@ -322,11 +342,12 @@ fun HomeScreen(
             polyline = emptyList(),
             selectedBsId = null,
             onCameraIdle = { lat, lng, radiusM ->
+                onClearMapFocus()
                 store.onMapMoved(lat, lng, radiusM)
             },
             onStopTap = {},
             onBusTap = { bus ->
-                bus.routeId?.let(onOpenRoute)
+                bus.routeId?.let { id -> onOpenRoute(id, bus.routeNo.takeIf { it.isNotBlank() }) }
             },
             recenterRequest = recenterRequest,
         )
@@ -379,6 +400,7 @@ fun HomeScreen(
                 IconButtonGlass(
                     icon = DgIcons.Locate,
                     onClick = {
+                        onClearMapFocus()
                         if (hasLocationPermission(context)) {
                             fetchLocation(moveCamera = true)
                         } else {
@@ -548,9 +570,29 @@ fun HomeScreen(
                                 onClick = {
                                     when (fav.kind) {
                                         FavoriteKind.Stop -> FavoriteIds.bsIdOf(fav)?.let(onOpenStop)
-                                        FavoriteKind.Route -> FavoriteIds.routeIdOf(fav)?.let(onOpenRoute)
+                                        FavoriteKind.Route -> FavoriteIds.routeIdOf(fav)?.let { id ->
+                                            onOpenRoute(id, fav.title.takeIf { it.isNotBlank() })
+                                        }
                                     }
                                 },
+                            )
+                            HorizontalDivider(
+                                thickness = 0.5.dp,
+                                color = colors.line,
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                            )
+                        }
+                    }
+
+                    if (uiState.nearbyStops.isNotEmpty()) {
+                        item(key = "sec-nearby-stops") {
+                            SectionHeader("주변 정류장")
+                        }
+                        items(uiState.nearbyStops, key = { "near-stop-${it.bsId}" }) { stop ->
+                            StopRowItem(
+                                name = stop.name,
+                                distanceText = stop.distText,
+                                onClick = { onOpenStop(stop.bsId) },
                             )
                             HorizontalDivider(
                                 thickness = 0.5.dp,
@@ -587,7 +629,11 @@ fun HomeScreen(
                         items(nearbyBuses, key = { "bus-${it.id}" }) { bus ->
                             NearbyBusRow(
                                 bus = bus,
-                                onClick = { bus.routeId?.let(onOpenRoute) },
+                                onClick = {
+                                    bus.routeId?.let { id ->
+                                        onOpenRoute(id, bus.routeNo.takeIf { it.isNotBlank() })
+                                    }
+                                },
                             )
                             HorizontalDivider(
                                 thickness = 0.5.dp,

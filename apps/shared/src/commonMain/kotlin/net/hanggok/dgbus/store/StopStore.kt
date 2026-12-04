@@ -68,20 +68,20 @@ class StopStore internal constructor(
     override fun close() = stop()
 
     private fun loadName() {
-        if (_state.value.name != null) return
+        if (_state.value.lat != null) return
         val running = nameJob.value
         if (running?.isActive == true) return
         val job = scope.launch(start = CoroutineStart.LAZY) {
-            var found = lookup { api.stopsSearch(bsId).stops.firstOrNull { it.bsId == bsId }?.bsNm }
+            var hit = lookup { api.stopsSearch(bsId).stops.firstOrNull { it.bsId == bsId }?.let { Triple(it.bsNm, it.lat, it.lng) } }
             // A search by id can miss the stop (the result list is capped): ask the catalog.
-            if (found == null) found = lookup { catalog.nameOf(bsId) }
-            if (found != null) _state.update { it.copy(name = found) }
+            if (hit == null) hit = lookup { catalog.entryOf(bsId)?.let { Triple(it.bsNm, it.lat, it.lng) } }
+            if (hit != null) _state.update { it.copy(name = it.name ?: hit.first, lat = hit.second, lng = hit.third) }
         }
         if (nameJob.compareAndSet(running, job)) job.start() else job.cancel()
     }
 
     /** The name is cosmetic: a failed lookup is null and the next start() tries again. */
-    private suspend fun lookup(block: suspend () -> String?): String? =
+    private suspend fun <T> lookup(block: suspend () -> T?): T? =
         try {
             block()
         } catch (e: CancellationException) {
@@ -121,12 +121,18 @@ class StopStore internal constructor(
     }
 }
 
-/** The stop catalog downloaded once, as bsId to name. Concurrent first calls may download twice. */
+/** The stop catalog downloaded once. Concurrent first calls may download twice. */
 internal class StopCatalogCache(private val api: DgbusApi) {
-    private val names = MutableStateFlow<Map<String, String>?>(null)
+    private class Loaded(val entries: List<net.hanggok.dgbus.model.CatalogEntry>, val byId: Map<String, net.hanggok.dgbus.model.CatalogEntry>)
 
-    suspend fun nameOf(bsId: String): String? {
-        val known = names.value ?: api.stopsCatalog().stops.associate { it.bsId to it.bsNm }.also { names.value = it }
-        return known[bsId]
-    }
+    private val loaded = MutableStateFlow<Loaded?>(null)
+
+    private suspend fun load(): Loaded =
+        loaded.value ?: api.stopsCatalog().stops.let { list -> Loaded(list, list.associateBy { it.bsId }) }.also { loaded.value = it }
+
+    suspend fun nameOf(bsId: String): String? = load().byId[bsId]?.bsNm
+
+    suspend fun entryOf(bsId: String): net.hanggok.dgbus.model.CatalogEntry? = load().byId[bsId]
+
+    suspend fun entries(): List<net.hanggok.dgbus.model.CatalogEntry> = load().entries
 }

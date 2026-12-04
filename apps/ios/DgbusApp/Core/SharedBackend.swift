@@ -50,11 +50,17 @@ final class SharedBackend: DgbusBackend {
         })
     }
 
-    func routeStore(routeId: String) -> Store<RouteUiState> {
-        let s = dgbus.routeStore(routeId: routeId)
+    func routeStore(routeId: String, routeNo: String?) -> Store<RouteUiState> {
+        let s = routeNo.map { dgbus.routeStore(routeId: routeId, routeNo: $0) } ?? dgbus.routeStore(routeId: routeId)
         return Store(initial: Self.map(s.state.value), updates: Self.stream(s.state) { Self.map($0) },
                      start: { s.start() }, stop: { s.stop() },
-                     send: { if case .selectBranch(let b) = $0 { s.selectBranch(routeTCd: b) } })
+                     send: { intent in
+            switch intent {
+            case .selectBranch(let b): s.selectBranch(routeTCd: b)
+            case .followVehicle(let id): s.follow(vehicleId: id)
+            default: break
+            }
+        })
     }
 
     func stopStore(bsId: String) -> Store<StopUiState> {
@@ -68,6 +74,9 @@ final class SharedBackend: DgbusBackend {
         return Store(initial: SearchUiState(), updates: Self.stream(s.state) { Self.map($0) },
                      send: { if case .query(let q) = $0 { s.query(text: q) } })
     }
+
+    func onForeground() { dgbus.onForeground() }
+    func onBackground() { dgbus.onBackground() }
 
     func loginUrl() -> URL? { URL(string: dgbus.auth.loginUrl()) }
 
@@ -168,10 +177,32 @@ final class SharedBackend: DgbusBackend {
                        stopsLeftText: a.stopsLeftText, ended: a.serviceEnded)
     }
 
-    static func map(_ v: Shared.VehicleUi) -> VehiclePos? {
-        guard let lat = v.lat?.doubleValue, let lng = v.lng?.doubleValue else { return nil }
-        return VehiclePos(id: v.id, routeNo: v.routeNo, region: map(v.region), express: v.express,
-                          lowFloor: v.lowFloor?.boolValue ?? false, lat: lat, lng: lng)
+    static func map(_ k: Shared.SeqKind?) -> SeqKind? {
+        guard let k else { return nil }
+        switch k {
+        case .at: return .at
+        case .next: return .next
+        }
+    }
+
+    static func map(_ n: Shared.NearbyStopUi) -> StopSummary {
+        StopSummary(id: n.bsId, name: n.name, region: .unknown, lat: n.lat, lng: n.lng, distanceText: n.distText)
+    }
+
+    static func map(_ v: Shared.VehicleUi) -> VehiclePos {
+        VehiclePos(
+            id: v.id,
+            routeNo: v.routeNo,
+            region: map(v.region),
+            express: v.express,
+            lowFloor: v.lowFloor?.boolValue ?? false,
+            lat: v.lat?.doubleValue,
+            lng: v.lng?.doubleValue,
+            plate: v.plate,
+            moveDir: v.moveDir,
+            seqKind: map(v.seqKind),
+            stopBsId: v.stopBsId
+        )
     }
 
     /// Nearby bus as a list row: distance instead of an arrival time.
@@ -189,22 +220,45 @@ final class SharedBackend: DgbusBackend {
     }
 
     static func map(_ s: Shared.RouteUiState) -> RouteUiState {
-        let first = s.vehicles.first
-        let dirKey = s.stops.keys.sorted().first
-        let stops: [RouteStop] = (dirKey.flatMap { s.stops[$0] } ?? []).compactMap { st in
-            guard let id = st.bsId else { return nil }
-            return RouteStop(id: id, seq: Int(st.seq), name: st.name, passed: false, vehicleHere: false)
+        let routeNo = s.routeNo.isEmpty ? (s.vehicles.first?.routeNo ?? s.routeId) : s.routeNo
+        let branches: [Branch] = s.branches.count >= 2
+            ? [Branch(id: "all", routeTCd: nil, label: "전체")] + s.branches.map { b in
+                let fallback = routeNo.isEmpty ? b.routeId : routeNo
+                return Branch(id: b.routeId, routeTCd: b.routeTCd,
+                              label: b.label.isEmpty ? fallback : b.label,
+                              express: b.express)
+            }
+            : []
+        let stopsByDir: [String: [RouteStop]] = s.stops.mapValues { list in
+            list.map { st in
+                let seq = Int(st.seq)
+                return RouteStop(
+                    id: "\(seq)-\(st.bsId ?? "")",
+                    bsId: st.bsId,
+                    seq: seq,
+                    name: st.name,
+                    passed: st.passed,
+                    vehicleHere: st.vehicleHere,
+                    vehicleNext: st.vehicleNext,
+                    vehiclesHere: st.hereIds,
+                    vehiclesNext: st.nextIds
+                )
+            }
         }
+        let firstDir = stopsByDir.keys.sorted().first
+        let stops = firstDir.flatMap { stopsByDir[$0] } ?? []
         return RouteUiState(
             routeId: s.routeId,
-            routeNo: first?.routeNo ?? s.routeId,
-            region: first.map { map($0.region) } ?? .unknown,
-            express: first?.express ?? false,
-            title: first?.routeNo ?? s.routeId,
-            branches: [],
+            routeNo: routeNo,
+            region: map(s.region),
+            express: s.express,
+            title: "",
+            branches: branches,
             selectedBranch: s.routeTCd,
+            stopsByDir: stopsByDir,
             stops: stops,
-            vehicles: s.vehicles.compactMap { map($0) },
+            vehicles: s.vehicles.map { map($0) },
+            followedId: s.followedId,
             loading: s.mode == .starting
         )
     }
@@ -215,6 +269,8 @@ final class SharedBackend: DgbusBackend {
             name: s.name ?? "",
             region: s.arrivals.first.map { map($0.region) } ?? .unknown,
             arrivals: s.arrivals.enumerated().map { map($1, bsId: s.bsId, index: $0) },
+            lat: s.lat?.doubleValue,
+            lng: s.lng?.doubleValue,
             loading: !s.loaded
         )
     }
@@ -227,7 +283,8 @@ final class SharedBackend: DgbusBackend {
                          title: $0.subtitle ?? $0.title)
             },
             stops: s.stops.map {
-                StopSummary(id: $0.id, name: $0.title, region: map($0.region), lat: 0, lng: 0,
+                StopSummary(id: $0.id, name: $0.title, region: map($0.region),
+                            lat: $0.lat?.doubleValue, lng: $0.lng?.doubleValue,
                             distanceText: $0.subtitle ?? "")
             }
         )
@@ -263,7 +320,8 @@ private final class HomeBridge {
             guard let flow = self?.home.state else { return }
             for await s in flow {
                 guard let self else { return }
-                self.current.vehicles = s.vehicles.compactMap { SharedBackend.map($0) }
+                self.current.vehicles = s.vehicles.map { SharedBackend.map($0) }
+                self.current.nearbyStops = s.nearbyStops.map { SharedBackend.map($0) }
                 self.current.nearbyArrivals = s.vehicles.map { SharedBackend.nearbyRow($0) }
                 self.current.loading = s.mode == .starting
                 self.current.zoomed = s.zoom

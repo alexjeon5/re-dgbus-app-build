@@ -24,6 +24,10 @@ class NavViewModel(
     )
     val nav: StateFlow<NavState> = _nav.asStateFlow()
 
+    private var mapFocusSeq = 0
+    private val _mapFocus = MutableStateFlow<MapFocus?>(null)
+    val mapFocus: StateFlow<MapFocus?> = _mapFocus.asStateFlow()
+
     private val homeRegistry = StoreRegistry<HomeStore>(
         start = { it.start() },
         stop = { it.stop() },
@@ -60,6 +64,15 @@ class NavViewModel(
         return true
     }
 
+    fun focusMap(lat: Double, lng: Double) {
+        mapFocusSeq += 1
+        _mapFocus.value = MapFocus(lat = lat, lng = lng, seq = mapFocusSeq)
+    }
+
+    fun clearMapFocus() {
+        _mapFocus.value = null
+    }
+
     fun homeStore(): HomeStore =
         homeRegistry.getOrCreate(KEY_HOME) { dgbus.homeStore() }
 
@@ -70,11 +83,11 @@ class NavViewModel(
         homeRegistry.release(KEY_HOME)
     }
 
-    fun routeStore(id: String): RouteStore =
-        routeRegistry.getOrCreate(id) { dgbus.routeStore(id) }
+    fun routeStore(id: String, routeNo: String? = null): RouteStore =
+        routeRegistry.getOrCreate(id) { dgbus.routeStore(id, routeNo) }
 
-    fun acquireRoute(id: String): RouteStore =
-        routeRegistry.acquire(id) { dgbus.routeStore(id) }
+    fun acquireRoute(id: String, routeNo: String? = null): RouteStore =
+        routeRegistry.acquire(id) { dgbus.routeStore(id, routeNo) }
 
     fun releaseRoute(id: String) {
         routeRegistry.release(id)

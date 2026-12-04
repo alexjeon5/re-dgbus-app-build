@@ -17,22 +17,40 @@ struct HomePanel: View {
                         stopFavoriteHeader(fav)
                         ForEach(home.state.favoriteArrivals[fav.id] ?? []) { a in
                             ArrivalRow(arrival: a).padding(.horizontal, 16)
-                                .onTapGesture { router.push(.route(a.routeId)) }
+                                .onTapGesture { router.push(.route(a.routeId, routeNo: a.routeNo)) }
                         }
                     case .route:
                         routeFavoriteRow(fav)
                     }
                 }
 
+                if !favorites.state.isEmpty && !home.state.nearbyStops.isEmpty {
+                    Divider().padding(.horizontal, 16)
+                }
+
                 ForEach(home.state.nearbyStops) { stop in
-                    Button { router.push(.stop(stop.id)) } label: {
-                        HStack {
-                            Circle().fill(Tokens.region(stop.region)).frame(width: 10, height: 10)
-                            Text(stop.name).font(.system(size: 15, weight: .semibold))
-                            Spacer()
-                            Text(stop.distanceText).font(.system(size: 13)).foregroundStyle(Tokens.muted)
+                    Button {
+                        if let lat = stop.lat, let lng = stop.lng {
+                            router.focusMap(lat: lat, lng: lng)
                         }
-                        .padding(.horizontal, 16).frame(minHeight: Tokens.touch)
+                        router.push(.stop(stop.id))
+                    } label: {
+                        HStack(spacing: 8) {
+                            Circle().fill(Tokens.region(stop.region)).frame(width: 10, height: 10)
+                            Text(stop.name)
+                                .font(.system(size: 15, weight: .semibold))
+                                .lineLimit(1)
+                            Spacer()
+                            Text(stop.distanceText)
+                                .font(.system(size: 13))
+                                .foregroundStyle(Tokens.muted)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(Tokens.muted)
+                        }
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: Tokens.touch)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
@@ -43,9 +61,13 @@ struct HomePanel: View {
                         .frame(maxWidth: .infinity).padding(.vertical, 16)
                 }
 
+                if (!favorites.state.isEmpty || !home.state.nearbyStops.isEmpty) && !home.state.nearbyArrivals.isEmpty {
+                    Divider().padding(.horizontal, 16)
+                }
+
                 ForEach(home.state.nearbyArrivals) { a in
                     ArrivalRow(arrival: a).padding(.horizontal, 16)
-                        .onTapGesture { router.push(.route(a.routeId)) }
+                        .onTapGesture { router.push(.route(a.routeId, routeNo: a.routeNo)) }
                 }
             }
         }
@@ -74,7 +96,7 @@ struct HomePanel: View {
 
     private func routeFavoriteRow(_ fav: Favorite) -> some View {
         let routeId = fav.id.hasPrefix("route-") ? String(fav.id.dropFirst("route-".count)) : fav.id
-        return Button { router.push(.route(routeId)) } label: {
+        return Button { router.push(.route(routeId, routeNo: fav.routeNo)) } label: {
             HStack(spacing: 12) {
                 RouteSign(no: fav.routeNo ?? fav.name, region: fav.region)
                 if fav.routeNo != nil, fav.name != fav.routeNo {

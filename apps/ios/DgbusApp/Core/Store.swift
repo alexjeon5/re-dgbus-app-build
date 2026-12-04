@@ -6,6 +6,7 @@ enum StoreIntent {
     case location(lat: Double, lng: Double)
     case mapMoved(lat: Double, lng: Double, radius: Double)
     case selectBranch(String?)
+    case followVehicle(String?)
     case query(String)
     case addFavorite(Favorite)
     case removeFavorite(String)
