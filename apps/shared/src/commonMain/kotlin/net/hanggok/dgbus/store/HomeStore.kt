@@ -106,7 +106,7 @@ class HomeStore internal constructor(
                 cat.entries()
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
+            } catch (e: Exception) { recordSwiftSafeError(e)
                 return@launch
             }
             val near = nearestStops(list, me.first, me.second)
@@ -554,7 +554,7 @@ class HomeStore internal constructor(
             if (data.usage?.level == "warn") _state.update { it.copy(budgetWarn = true) }
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: Exception) { recordSwiftSafeError(e)
             cache.update { m ->
                 val prev = m[id] ?: CardData()
                 m + (id to CardData(prev.data, CARD_ERROR_RETRY, false, prev.attempt))

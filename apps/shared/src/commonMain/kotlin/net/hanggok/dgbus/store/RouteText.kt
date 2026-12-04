@@ -39,17 +39,27 @@ internal fun shortStop(name: String?): String =
 
 /** "A ↔ B", "A 왕복", "A 순환"; the type label while no stop list is known. */
 internal fun routeSubtitle(infos: List<RouteInfo>, routeNo: String?, tcd: String?): String {
-    var ends: List<String>? = null
+    // Plain loops and vals only: the earlier `var ends: List<String>?` + `infos.any {}` form was
+    // miscompiled by Kotlin/Native ("Unexpected receiver type: noname" on iOS, fine on the JVM).
+    var first: String? = null
+    var last: String? = null
+    var roundTrip = false
     for (i in infos) {
-        val st = i.stops.values.firstOrNull { it.isNotEmpty() } ?: continue
-        ends = listOf(shortStop(st.first().bsNm), shortStop(st.last().bsNm))
-        break
+        if (i.roundTrip != null) roundTrip = true
+        if (first != null) continue
+        for (list in i.stops.values) {
+            if (list.isEmpty()) continue
+            first = shortStop(list[0].bsNm)
+            last = shortStop(list[list.size - 1].bsNm)
+            break
+        }
     }
-    if (ends == null) return routeTypeLabel(routeNo, tcd)
+    val a = first ?: return routeTypeLabel(routeNo, tcd)
+    val b = last ?: a
     return when {
-        infos.any { it.roundTrip != null } -> ends[0] + " 왕복"
-        ends[0] == ends[1] -> ends[0] + " 순환"
-        else -> ends[0] + " ↔ " + ends[1]
+        roundTrip -> "$a 왕복"
+        a == b -> "$a 순환"
+        else -> "$a ↔ $b"
     }
 }
 

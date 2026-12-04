@@ -234,7 +234,7 @@ class RouteStore internal constructor(
                     raw += info
                 } catch (e: CancellationException) {
                     throw e
-                } catch (e: Exception) {
+                } catch (e: Exception) { recordSwiftSafeError(e)
                     failure = e.message ?: "error"
                 }
             }
@@ -295,7 +295,7 @@ class RouteStore internal constructor(
                 refresh()
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
+            } catch (e: Exception) { recordSwiftSafeError(e)
                 // cosmetic: the next start() or update tries again
             }
         }
@@ -317,7 +317,7 @@ class RouteStore internal constructor(
                 refresh()
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
+            } catch (e: Exception) { recordSwiftSafeError(e)
                 // cosmetic: the next start() tries again
             }
         }
@@ -338,7 +338,7 @@ class RouteStore internal constructor(
                 arrivals = api.stopInfo(bsId).arrivals
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
+            } catch (e: Exception) { recordSwiftSafeError(e)
                 // the pin falls back to the bus position
             }
             val done = NearCache(bsId, entry.at, false, arrivals)

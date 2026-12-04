@@ -109,7 +109,7 @@ class StopStore internal constructor(
                     apply(api.stopInfo(bsId, refresh = true))
                 } catch (e: CancellationException) {
                     throw e
-                } catch (e: Exception) {
+                } catch (e: Exception) { recordSwiftSafeError(e)
                     onBadUpdate(e)
                 }
             }
@@ -203,7 +203,7 @@ class StopStore internal constructor(
             block()
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: Exception) { recordSwiftSafeError(e)
             null
         }
 

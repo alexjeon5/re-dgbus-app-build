@@ -458,7 +458,7 @@ class RideController internal constructor(
                 val nm = (o["bsNm"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
                 if (id != null && nm != null) StopRef(id, nm) else null
             }.take(RECENT_MAX)
-        } catch (_: Exception) {
+        } catch (e: Exception) { recordSwiftSafeError(e)
             emptyList()
         }
     }

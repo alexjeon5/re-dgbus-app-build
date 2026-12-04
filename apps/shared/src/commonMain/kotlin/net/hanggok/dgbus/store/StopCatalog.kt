@@ -25,7 +25,7 @@ class StopCatalog internal constructor(private val cache: StopCatalogCache) {
             _entries.value = cache.entries().map { CatalogStopUi(it.bsId, it.bsNm, it.lat, it.lng) }
         } catch (e: kotlin.coroutines.cancellation.CancellationException) {
             throw e
-        } catch (_: Throwable) {
+        } catch (t: Throwable) { net.hanggok.dgbus.store.recordSwiftSafeError(t)
         }
     }
 
@@ -87,7 +87,7 @@ internal suspend fun resolveStartPosition(gpsLat: Double?, gpsLng: Double?, geoI
         geoIp()
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
-    } catch (_: Exception) {
+    } catch (e: Exception) { recordSwiftSafeError(e)
         null
     } ?: return null
     if (r.source != "cf" && r.source != "ipwho") return null

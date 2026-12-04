@@ -5,6 +5,8 @@ struct SettingsView: View {
     @EnvironmentObject private var theme: Store<ThemePref>
     @EnvironmentObject private var layers: Store<MapLayersUi>
     @EnvironmentObject private var env: AppEnvironment
+    /// Developer error log under the version. On by default while the app is in development; switch the default to false for release.
+    @AppStorage("devLog") private var showDevLog = true
     @EnvironmentObject private var auth: Store<AuthState>
     @EnvironmentObject private var favorites: Store<[Favorite]>
     @Environment(\.dismiss) private var dismiss
@@ -70,6 +72,8 @@ struct SettingsView: View {
                 Section {
                     DisclosureGroup {
                         ForEach(advanced) { row($0) }
+                        Toggle("오류 로그 표시", isOn: $showDevLog)
+                            .frame(minHeight: Tokens.touch)
                     } label: {
                         Text("고급")
                             .frame(minHeight: Tokens.touch, alignment: .leading)
@@ -127,7 +131,7 @@ struct SettingsView: View {
                 } footer: {
                     VStack(spacing: 6) {
                         Text("\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") · \(Bundle.main.bundleIdentifier ?? "")")
-                        if let err = env.backend.lastError {
+                        if showDevLog, let err = env.backend.lastError {
                             Text(err).font(.system(size: 10, design: .monospaced))
                         }
                     }

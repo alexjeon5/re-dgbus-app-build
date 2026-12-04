@@ -315,7 +315,7 @@ class TimetableRepository(
             toEntry(data, day)
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: Exception) { recordSwiftSafeError(e)
             Entry(emptyList(), false, null, emptyList(), "", "", null, emptyList(), day, now)
         }
     }
@@ -363,7 +363,7 @@ class TimetableRepository(
                 TodayEntry(cleanToday(api.routesTrips(routeNo).today), null)
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
+            } catch (e: Exception) { recordSwiftSafeError(e)
                 TodayEntry(null, now)
             }
             todays.update { m -> m.filterKeys { it.endsWith("|$day") } + (key to entry) }

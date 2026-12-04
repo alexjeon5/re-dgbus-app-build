@@ -589,7 +589,7 @@ internal class LiveBinding(
                     onUpdate(it)
                 } catch (e: CancellationException) {
                     throw e
-                } catch (e: Exception) {
+                } catch (e: Exception) { recordSwiftSafeError(e)
                     onBadUpdate(e)
                 }
             }

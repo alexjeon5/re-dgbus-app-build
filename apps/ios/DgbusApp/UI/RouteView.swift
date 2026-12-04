@@ -593,8 +593,8 @@ private struct RouteContent: View {
 
     private func recordRecentIfReady() {
         guard !pushedRecent else { return }
-        let no = store.state.routeNo
-        guard !no.isEmpty else { return }
+        let no = store.state.routeNo.isEmpty ? (routeNo ?? "") : store.state.routeNo
+        guard !no.isEmpty, no != routeId else { return }
         pushedRecent = true
         env.backend.recents.send(.pushRecent(.route(
             routeNo: no,

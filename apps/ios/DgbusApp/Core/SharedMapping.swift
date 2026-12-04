@@ -481,7 +481,7 @@ enum SharedMapping {
     }
 
     static func map(_ s: Shared.RouteUiState, isFavorite: Bool, nowMs: Int64 = nowMs()) -> RouteUiState {
-        let routeNo = s.routeNo.isEmpty ? (s.vehicles.first?.routeNo ?? s.routeId) : s.routeNo
+        let routeNo = s.routeNo.isEmpty ? (s.vehicles.first?.routeNo ?? "") : s.routeNo
         let branches: [Branch] = s.branches.count >= 2
             ? [Branch(id: "all", routeTCd: nil, label: "전체")] + s.branches.map { b in
                 let fallback = routeNo.isEmpty ? b.routeId : routeNo

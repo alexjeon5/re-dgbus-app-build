@@ -141,7 +141,7 @@ class Dgbus private constructor(parts: Parts) : AutoCloseable {
             net.hanggok.dgbus.store.resolveStartPosition(gpsLat, gpsLng) { api.geoIp() }
         } catch (e: kotlin.coroutines.cancellation.CancellationException) {
             throw e
-        } catch (_: Throwable) {
+        } catch (t: Throwable) { net.hanggok.dgbus.store.recordSwiftSafeError(t)
             null
         }
 
