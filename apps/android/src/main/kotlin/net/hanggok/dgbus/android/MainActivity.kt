@@ -1,0 +1,86 @@
+package net.hanggok.dgbus.android
+
+import android.content.Intent
+import android.graphics.Color as AndroidColor
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
+import net.hanggok.dgbus.AuthState
+import net.hanggok.dgbus.android.ui.DgTheme
+import net.hanggok.dgbus.android.ui.isDarkTheme
+
+internal fun shouldCompleteLogin(
+    scheme: String?,
+    host: String?,
+    authIsLoginState: Boolean,
+    fromRecreation: Boolean,
+): Boolean = !fromRecreation &&
+    authIsLoginState &&
+    scheme == "dgbus" &&
+    host == "auth"
+
+class MainActivity : ComponentActivity() {
+
+    private val dgbus by lazy { DgbusApp.from(this) }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+        handleAuthIntent(intent, fromRecreation = savedInstanceState != null)
+
+        setContent {
+            val pref by dgbus.settings.theme.collectAsState()
+            DgTheme(pref = pref) {
+                val dark = isDarkTheme()
+                LaunchedEffect(dark) {
+                    val barStyle = if (dark) {
+                        SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                    }
+                    enableEdgeToEdge(
+                        statusBarStyle = barStyle,
+                        navigationBarStyle = barStyle,
+                    )
+                }
+                AppRoot(dgbus = dgbus)
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleAuthIntent(intent, fromRecreation = false)
+    }
+
+    private fun handleAuthIntent(intent: Intent?, fromRecreation: Boolean) {
+        val data = intent?.data ?: return
+        val scheme = data.scheme
+        val host = data.host
+        val authState = dgbus.auth.state.value
+        val authIsLoginState = authState is AuthState.NeedsLogin || authState is AuthState.Expired
+        if (scheme == "dgbus" && host == "auth") {
+            setIntent(Intent(intent).apply { setData(null) })
+        }
+        if (shouldCompleteLogin(
+                scheme = scheme,
+                host = host,
+                authIsLoginState = authIsLoginState,
+                fromRecreation = fromRecreation,
+            )
+        ) {
+            val callbackUrl = data.toString()
+            lifecycleScope.launch {
+                dgbus.auth.completeLogin(callbackUrl)
+            }
+        }
+    }
+}

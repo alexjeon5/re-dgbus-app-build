@@ -1,0 +1,116 @@
+package net.hanggok.dgbus
+
+import com.russhwolf.settings.Settings
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import net.hanggok.dgbus.auth.AuthState
+import net.hanggok.dgbus.api.DgbusApi
+import net.hanggok.dgbus.api.createHttpClient
+import net.hanggok.dgbus.auth.AuthManager
+import net.hanggok.dgbus.live.LiveHub
+import net.hanggok.dgbus.platform.PlatformDeps
+import net.hanggok.dgbus.platform.SecureStore
+import net.hanggok.dgbus.platform.createSettings
+import net.hanggok.dgbus.store.FavoritesStore
+import net.hanggok.dgbus.store.HomeStore
+import net.hanggok.dgbus.store.RouteStore
+import net.hanggok.dgbus.store.SearchStore
+import net.hanggok.dgbus.store.SettingsStore
+import net.hanggok.dgbus.store.StopCatalogCache
+import net.hanggok.dgbus.store.StopStore
+
+/**
+ * Entry point of the shared module, one per app process:
+ * `SecureStore -> AuthManager -> HttpClient (auth headers) -> DgbusApi -> LiveHub`.
+ * The stores it hands out share the one live connection.
+ *
+ * Lifetime: every screen store that was started keeps its live subscription (and counts against
+ * the server's subscription limit) until the UI calls its `stop()` (or `close()`) when the screen
+ * goes away. [close] ends the whole module and is only for the end of the process or a test.
+ */
+class Dgbus private constructor(parts: Parts) : AutoCloseable {
+
+    /** Production wiring. */
+    constructor(config: DgbusConfig, platform: PlatformDeps) : this(Parts.create(config, platform))
+
+    /** Test wiring: every collaborator is given. */
+    internal constructor(
+        auth: AuthManager,
+        feed: LiveFeed,
+        api: DgbusApi,
+        favorites: FavoritesStore,
+        settings: SettingsStore,
+        scope: CoroutineScope,
+        closeables: List<AutoCloseable> = emptyList(),
+    ) : this(Parts(auth, feed, api, favorites, settings, scope, closeables))
+
+    private class Parts(
+        val auth: AuthManager,
+        val feed: LiveFeed,
+        val api: DgbusApi,
+        val favorites: FavoritesStore,
+        val settings: SettingsStore,
+        val scope: CoroutineScope,
+        /** Closed by [close] in this order before the scope ends (hub, HTTP client...). */
+        val closeables: List<AutoCloseable> = emptyList(),
+    ) {
+        companion object {
+            fun create(config: DgbusConfig, platform: PlatformDeps): Parts {
+                val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + uncaughtHandler)
+                val auth = AuthManager(config, SecureStore(platform))
+                // The client adds the auth headers to every request, the WebSocket handshake included.
+                val client = createHttpClient(config, auth::headers, onAuthRejected = auth::onServerRejected)
+                val api = DgbusApi(client, config)
+                val hub = LiveHub(config, client, api, scope, onAuthRejected = auth::onServerRejected)
+                // A new login wakes the hub out of its auth pause.
+                scope.launch {
+                    auth.state.collect { if (it is AuthState.Authenticated) hub.retryNow() }
+                }
+                val prefs: Settings = createSettings(platform)
+                return Parts(
+                    auth, hub, api, FavoritesStore(prefs), SettingsStore(prefs), scope,
+                    closeables = listOf(AutoCloseable { client.close() }),
+                )
+            }
+        }
+    }
+
+    private val feed = parts.feed
+    private val api = parts.api
+    private val scope = parts.scope
+    private val closeables = parts.closeables
+    private val closed = MutableStateFlow(false)
+    private val catalog = StopCatalogCache(api)
+
+    val auth: AuthManager = parts.auth
+    val favorites: FavoritesStore = parts.favorites
+    val settings: SettingsStore = parts.settings
+
+    val connection: StateFlow<ConnectionState> get() = feed.connection
+
+    fun homeStore(): HomeStore = HomeStore(feed, scope)
+
+    fun routeStore(routeId: String): RouteStore = RouteStore(routeId, feed, api, scope)
+
+    fun stopStore(bsId: String): StopStore = StopStore(bsId, feed, api, scope, catalog = catalog)
+
+    fun searchStore(): SearchStore = SearchStore(api, scope)
+
+    /** Closes the live connection and the HTTP client and cancels everything the stores run. Idempotent. */
+    override fun close() {
+        if (!closed.compareAndSet(expect = false, update = true)) return
+        for (c in closeables) runCatching { c.close() }
+        scope.cancel()
+    }
+
+    private companion object {
+        /** A failure in a store coroutine must not take the app process down. */
+        val uncaughtHandler = CoroutineExceptionHandler { _, _ -> }
+    }
+}
