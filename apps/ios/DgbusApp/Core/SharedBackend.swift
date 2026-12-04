@@ -215,7 +215,8 @@ final class SharedBackend: DgbusBackend {
 
     static func unmap(_ f: Favorite) -> Shared.Favorite {
         Shared.Favorite(id: f.id, kind: f.kind == .route ? .route : .stop, title: f.name,
-                        subtitle: f.routeNo, region: unmap(f.region))
+                        subtitle: f.routeNo, region: unmap(f.region), bsId: nil, alias: "", routes: [],
+                        lat: nil, lng: nil, routeNo: nil, routeTCd: nil, dir: nil)
     }
 
     static func map(_ a: Shared.ArrivalUi, bsId: String, index: Int) -> Arrival {
