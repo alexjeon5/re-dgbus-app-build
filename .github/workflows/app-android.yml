@@ -1,0 +1,97 @@
+name: Android
+
+on:
+  push:
+    branches: ['app', 'app-android', 'app-int-android']
+    paths:
+      - 'apps/android/**'
+      - 'apps/shared/**'
+      - 'apps/design/**'
+      - 'docs/contract/**'
+      - 'apps/settings.gradle.kts'
+      - 'apps/build.gradle.kts'
+      - 'apps/gradle/**'
+      - 'apps/gradle.properties'
+      - '.github/workflows/app-android.yml'
+  workflow_dispatch:
+
+# Use a single workflow-wide concurrency group (simpler than a separate release job)
+# so runs on `app` and `app-android` never race on the shared `apk-latest` release or get
+# cancelled mid-publish.
+concurrency:
+  group: app-android-apk
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  android-build:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.14.3
+      - name: Restore fixed debug keystore
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            mkdir -p "$HOME/.android"
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$HOME/.android/debug.keystore"
+            chmod 600 "$HOME/.android/debug.keystore"
+          else
+            echo "::warning::DEBUG_KEYSTORE_BASE64 secret not set; using a fresh debug keystore (signature will differ between runs)."
+          fi
+      - name: Test and assemble debug APK
+        env:
+          NAVER_MAP_CLIENT_ID: ${{ secrets.NAVER_MAP_CLIENT_ID }}
+        run: |
+          cd apps && ./gradlew --no-daemon :shared:jvmTest :androidApp:testDebugUnitTest :androidApp:assembleDebug
+      - name: Rename debug APK
+        run: |
+          apk=$(find apps/android/build/outputs/apk/debug -maxdepth 1 -name '*.apk' | head -1)
+          test -n "$apk"
+          mkdir -p out
+          cp "$apk" "out/dgbus-android-debug-${GITHUB_SHA}.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dgbus-android-debug
+          path: out/dgbus-android-debug-${{ github.sha }}.apk
+          if-no-files-found: error
+      - name: Publish debug APK to apk-latest prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          new_asset="dgbus-android-debug-${GITHUB_SHA}.apk"
+          notes="commit: ${GITHUB_SHA}
+          ref: ${GITHUB_REF_NAME}
+          built: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+          if ! gh release view apk-latest >/dev/null 2>&1; then
+            gh release create apk-latest "out/${new_asset}" \
+              --prerelease \
+              --title "Latest Android debug APK" \
+              --notes "$notes" \
+              --target "$GITHUB_SHA"
+          else
+            gh release upload apk-latest "out/${new_asset}" --clobber
+            for old in $(gh release view apk-latest --json assets --jq '.assets[].name' | grep '^dgbus-android-debug-.*\.apk$' || true); do
+              if [ "$old" != "$new_asset" ]; then
+                gh release delete-asset apk-latest "$old" -y
+              fi
+            done
+            git tag -f apk-latest "$GITHUB_SHA"
+            git push -f origin refs/tags/apk-latest
+            gh release edit apk-latest --notes "$notes"
+          fi
