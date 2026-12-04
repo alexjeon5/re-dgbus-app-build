@@ -11,6 +11,7 @@ import kotlin.math.sqrt
 import kotlin.time.Clock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -18,6 +19,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -83,6 +85,9 @@ class HomeStore internal constructor(
 
     private val fix = MutableStateFlow<Pair<Double, Double>?>(null)
     private val stopsJob = MutableStateFlow<Job?>(null)
+    private val layersJob = MutableStateFlow<Job?>(null)
+    /** Position the favourite cards are sorted for; moves only after more than 100 m (web `shouldResort`). */
+    private val sortPos = MutableStateFlow<LatLng?>(null)
 
     private fun layers(): MapLayers = layerFlow?.value ?: MapLayers()
 
@@ -136,14 +141,21 @@ class HomeStore internal constructor(
      * [AREA_ZOOM_OUT_R] asks for a closer map without subscribing, at most [AREA_MAX_R] is
      * queried, a small move keeps the previous circle. In me mode the pan-away rule runs here.
      */
-    fun setVisibleArea(a: VisibleArea) {
+    fun setVisibleArea(a: VisibleArea) = setVisibleArea(a, userPanned = true, following = false)
+
+    /**
+     * Same as [setVisibleArea], with the web rule of `checkPanAway`: me mode pauses only when the user panned
+     * ([userPanned]) or follows a vehicle ([following]); a camera callback of the layout or of centring on the
+     * GPS fix does not. Resuming needs [following] to be false.
+     */
+    fun setVisibleArea(a: VisibleArea, userPanned: Boolean, following: Boolean) {
         ctl.update { c ->
             var paused = c.paused
             val me = c.me
             if (me != null) {
                 val d = haversineM(a.lat, a.lng, me.lat, me.lng)
-                if (!paused && d > a.radiusM) paused = true
-                else if (paused && d <= min(300.0, a.radiusM * 0.6)) paused = false
+                if (!paused && (userPanned || following) && d > a.radiusM) paused = true
+                else if (paused && !following && d <= min(300.0, a.radiusM * 0.6)) paused = false
             }
             c.copy(visible = a, paused = paused, legacy = null)
         }
@@ -170,6 +182,10 @@ class HomeStore internal constructor(
 
     /** The map settled on a new view (center and radius in meters). Same as [setVisibleArea]. */
     fun onMapMoved(lat: Double, lng: Double, r: Double) = setVisibleArea(VisibleArea(lat, lng, r))
+
+    /** Same as [setVisibleArea] with the pan and follow flags. */
+    fun onMapMoved(lat: Double, lng: Double, r: Double, userPanned: Boolean, following: Boolean) =
+        setVisibleArea(VisibleArea(lat, lng, r), userPanned, following)
 
     private class Intent(val target: LiveTarget? = null, val started: Boolean = false)
 
@@ -276,6 +292,7 @@ class HomeStore internal constructor(
         intent.update { Intent(it.target, started = true) }
         binding.sync()
         touch()
+        watchLayers()
         startCards()
     }
 
@@ -283,6 +300,8 @@ class HomeStore internal constructor(
         intent.update { Intent(it.target, started = false) }
         binding.sync()
         cardsJob.getAndUpdate { null }?.cancel()
+        layersJob.getAndUpdate { null }?.cancel()
+        stopsJob.getAndUpdate { null }?.cancel()
     }
 
     /** Same as [stop]. */
@@ -442,7 +461,10 @@ class HomeStore internal constructor(
     private fun publishCards() {
         val now = nowMs()
         val data = cache.value
-        val favs = favoriteStops().map { f ->
+        val pos = fix.value?.let { LatLng(it.first, it.second) }
+        val at = sortPos.updateAndGet { prev -> if (shouldResort(prev, pos)) pos else prev }
+        val ordered = favorites?.let { sortStopFavs(favoriteStops(), at?.lat, at?.lng, it.sort.value) } ?: favoriteStops()
+        val favs = ordered.map { f ->
             val id = f.bsId ?: f.id
             val d = data[id]
             StopCardUi(
@@ -474,6 +496,7 @@ class HomeStore internal constructor(
                         wake.trySend(Unit)
                     }
                 }
+                launch { f.sort.collect { publishCards() } }
             }
             try {
                 cardLoop(fetch)
@@ -534,19 +557,25 @@ class HomeStore internal constructor(
         publishCards()
     }
 
-    init {
-        layerFlow?.let { flow ->
-            scope.launch {
-                flow.collect {
-                    if (it.nearby != nearbyOn.value) {
-                        nearbyOn.value = it.nearby
-                        apply()
-                    } else {
-                        derive.run()
-                    }
+    private fun watchLayers() {
+        val flow = layerFlow ?: return
+        val running = layersJob.value
+        if (running?.isActive == true) return
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            flow.collect {
+                if (it.nearby != nearbyOn.value) {
+                    nearbyOn.value = it.nearby
+                    apply()
+                } else {
+                    derive.run()
                 }
             }
         }
+        if (layersJob.compareAndSet(running, job)) job.start() else job.cancel()
+    }
+
+    init {
+        watchLayers()
     }
 
     internal companion object {
@@ -593,8 +622,7 @@ internal fun nearestStops(catalog: List<net.hanggok.dgbus.model.CatalogEntry>, l
     }
     out.sortBy { it.first }
     return out.take(NEAR_STOP_MAX).map { (d, c) ->
-        val m = d.roundToInt()
-        NearbyStopUi(c.bsId, c.bsNm, c.lat, c.lng, m, if (m < 1000) "${m}m" else "${(m / 100) / 10.0}km")
+        NearbyStopUi(c.bsId, c.bsNm, c.lat, c.lng, d.roundToInt(), Fmt.fmtDist(d))
     }
 }
 

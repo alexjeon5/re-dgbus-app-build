@@ -322,7 +322,9 @@ class MotionEngineTest {
     @Test
     fun trailIsCappedAtThirtyMetersOrFiftySixPixels() {
         val small = drive(15, 0.0)
-        assertTrue(trailLen(small.trail) in 27.0..30.0, "cap 30 m: ${trailLen(small.trail)}")
+        assertTrue(trailLen(small.trail) in 33.0..38.0, "no scale keeps the 20 s window: ${trailLen(small.trail)}")
+        val floor = drive(15, 0.1) // 56 px * 0.1 m/px = 5.6 m, the 30 m floor applies
+        assertTrue(trailLen(floor.trail) in 27.0..30.0, "cap 30 m: ${trailLen(floor.trail)}")
         // 56 px * 0.8 m/px = 44.8 m
         val wide = drive(19, 0.8) // 2.5 m/s: 47 m driven, the 20 s window still holds all of it
         assertTrue(trailLen(wide.trail) in 41.0..44.8, "cap 44.8 m: ${trailLen(wide.trail)}")

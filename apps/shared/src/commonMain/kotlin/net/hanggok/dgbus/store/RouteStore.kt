@@ -7,6 +7,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -82,6 +83,8 @@ class RouteStore internal constructor(
     val rideVehicle: StateFlow<String?> = _ride.asStateFlow()
     private val rideTarget = MutableStateFlow<String?>(null)
     private val tripsJob = MutableStateFlow<Job?>(null)
+    private val nearJob = MutableStateFlow<Job?>(null)
+    private val layersJob = MutableStateFlow<Job?>(null)
     private val tripsFor = MutableStateFlow<String?>(null)
     /** routeId -> official type and short label from the route search. */
     private val branchMeta = MutableStateFlow<Map<String, BranchMeta>>(emptyMap())
@@ -103,6 +106,7 @@ class RouteStore internal constructor(
         loadInfo()
         loadMeta()
         loadTrips()
+        watchLayers()
     }
 
     fun stop() {
@@ -111,6 +115,11 @@ class RouteStore internal constructor(
         infoJob.getAndUpdate { null }?.cancel()
         metaJob.getAndUpdate { null }?.cancel()
         tripsJob.getAndUpdate { null }?.cancel()
+        layersJob.getAndUpdate { null }?.cancel()
+        if (nearJob.getAndUpdate { null }?.also { it.cancel() } != null) {
+            // a cancelled fetch must not leave its entry pending: the next start fetches again
+            inputs.update { if (it.near?.pending == true) it.copy(near = null) else it }
+        }
     }
 
     /** Same as [stop]. */
@@ -182,13 +191,23 @@ class RouteStore internal constructor(
         ensureNearArrivals()
     }
 
+    /** The info toggles and the vehicle-type layer change texts of the lists and the follow bar. */
+    private fun watchLayers() {
+        val source = settings?.layers ?: return
+        val running = layersJob.value
+        if (running?.isActive == true) return
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            source.drop(1).collect { refresh() }
+        }
+        if (layersJob.compareAndSet(running, job)) job.start() else job.cancel()
+    }
+
     private fun loadInfo() {
         if (infoLoaded.value) return
         val running = infoJob.value
         if (running?.isActive == true) return
         val job = scope.launch(start = CoroutineStart.LAZY) {
-            // One request per id; stops of branches with the same direction key are concatenated.
-            val merged = LinkedHashMap<String, List<RouteStopUi>>()
+            // One request per id; [derive] merges the stops and lines of the branches.
             val loaded = mutableListOf<BranchInfo>()
             val raw = mutableListOf<RouteInfo>()
             var failure: String? = null
@@ -198,9 +217,6 @@ class RouteStore internal constructor(
                     val own = info.stops.mapValues { (_, list) -> list.map { it.toUi() } }
                     loaded += BranchInfo(id, own, info.lines, info.roundTrip != null)
                     raw += info
-                    for ((dir, stops) in info.stops) {
-                        if (dir !in merged) merged[dir] = stops.map { it.toUi() }
-                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -209,7 +225,7 @@ class RouteStore internal constructor(
             }
             infoLoaded.value = failure == null
             inputs.update { it.copy(infos = loaded, raw = raw, rep = null) }
-            refresh { it.copy(stops = merged, infoError = failure?.let { f -> "노선 정보 조회 실패: $f" }) }
+            refresh { it.copy(infoError = failure?.let { f -> "노선 정보 조회 실패: $f" }) }
         }
         if (infoJob.compareAndSet(running, job)) job.start() else job.cancel()
     }
@@ -243,10 +259,8 @@ class RouteStore internal constructor(
     private fun Vehicle.toRouteUi(hint: String?): VehicleUi {
         val ui = toUi(hint)
         return ui.copy(
-            gpsTm = ui.gpsTm ?: chunks.lastOrNull { it.gpsTm != null }?.gpsTm ?: gpsTm,
             dstBsNm = ui.dstBsNm ?: chunks.lastOrNull { it.dstBsNm != null }?.dstBsNm,
             vhcNo = ui.vhcNo ?: vhcNo,
-            speedKmh = ui.speedKmh ?: chunks.lastOrNull { it.speed != null }?.speed,
         )
     }
 
@@ -303,7 +317,7 @@ class RouteStore internal constructor(
         if (cur != null && cur.bsId == bsId && (cur.pending || now - cur.at < NEAR_TTL_MS)) return
         val entry = NearCache(bsId, now, true, emptyList())
         inputs.update { it.copy(near = entry) }
-        scope.launch {
+        val job = scope.launch(start = CoroutineStart.LAZY) {
             var arrivals = emptyList<StopArrival>()
             try {
                 arrivals = api.stopInfo(bsId).arrivals
@@ -317,6 +331,8 @@ class RouteStore internal constructor(
             inputs.update { if (it.near === entry) { mine = true; it.copy(near = done) } else it }
             if (mine) _state.update { derive(it) }
         }
+        nearJob.getAndUpdate { job }?.cancel()
+        job.start()
     }
 
     private fun labelsOf(s: RouteUiState): Map<String, String> = ids.associateWith { id ->
@@ -327,7 +343,9 @@ class RouteStore internal constructor(
     private fun derive(s: RouteUiState): RouteUiState {
         val nowMs = clock.now().toEpochMilliseconds()
         val meta = branchMeta.value
-        var inp = inputs.value
+        val base = inputs.value
+        var inp = base
+        val layers = settings?.layers?.value
         val own = inp.infos.associate { it.routeId to it.stops }
         val branches = s.branches.map { b ->
             val m = meta[b.routeId]
@@ -338,29 +356,13 @@ class RouteStore internal constructor(
             v.copy(stopBsId = v.stopBsId ?: list?.firstOrNull { it.seq == v.seq }?.bsId)
         }
         val followed = vehicles.firstOrNull { it.id == s.followedId }
-        val stops = s.stops.mapValues { (dir, list) ->
-            val here = HashMap<String, MutableList<String>>()
-            val next = HashMap<String, MutableList<String>>()
-            for (v in vehicles) {
-                if (v.moveDir != dir || v.seq == null) continue
-                // Without the vehicle's own branch list (not loaded yet) the sequence number of the shown list is the best match.
-                val key = v.stopBsId ?: list.firstOrNull { it.seq == v.seq }?.bsId ?: continue
-                (if (v.seqKind == SeqKind.At) here else next).getOrPut(key) { mutableListOf() }.add(v.id)
-            }
-            val cut = if (followed != null && followed.moveDir == dir) list.indexOfFirst { it.bsId != null && it.bsId == followed.stopBsId } else -1
-            list.mapIndexed { i, st ->
-                val h = here[st.bsId].orEmpty()
-                val n = next[st.bsId].orEmpty()
-                st.copy(passed = cut >= 0 && i < cut, vehicleHere = h.isNotEmpty(), vehicleNext = n.isNotEmpty(), hereIds = h, nextIds = n)
-            }
-        }
         val no = s.routeNo.ifEmpty { routeNoSeen.value.orEmpty() }
         val region = vehicles.firstOrNull { it.region != Region.Unknown }?.region
             ?: branches.firstNotNullOfOrNull { regionOfRouteTCd(it.routeTCd).takeIf { r -> r != Region.Unknown } }
             ?: Region.Unknown
 
         // ---- direction, circular, tabs ----
-        val dirSet = inp.infos.flatMap { i -> i.stops.filter { it.value.isNotEmpty() }.keys }.toSortedSet()
+        val dirSet = inp.infos.flatMap { i -> i.stops.filter { it.value.isNotEmpty() }.keys }.distinct().sorted().toCollection(LinkedHashSet())
         val circular = dirSet.size == 1
         // Following a vehicle moves the list to its direction and branch (once per followed vehicle).
         if (s.followedId == null) {
@@ -396,14 +398,57 @@ class RouteStore internal constructor(
             ),
         )
         if (res.listBranchId != inp.listBranchId || res.rep != inp.rep) inp = inp.copy(listBranchId = res.listBranchId, rep = res.rep)
-        if (inp != inputs.value) inputs.value = inp
+        // Only the parts derived here go back, and only where nobody changed them meanwhile (setDir, setBranch, ... run concurrently).
+        if (inp != base) inputs.update { cur ->
+            cur.copy(
+                dir = keepOr(cur.dir, base.dir, inp.dir),
+                listBranchId = keepOr(cur.listBranchId, base.listBranchId, inp.listBranchId),
+                rep = keepOr(cur.rep, base.rep, inp.rep),
+                followSynced = keepOr(cur.followSynced, base.followSynced, inp.followSynced),
+            )
+        }
+
+        // ---- stops and lines on the map: every branch merged, or only the listed branch (web `drawRoute` / `applyBranchFilter`) ----
+        val only = if (inp.branchAll || inp.infos.size < 2) null else res.listBranchId
+        val drawn = if (only == null) inp.infos else inp.infos.filter { it.routeId == only }.ifEmpty { inp.infos }
+        val merged = LinkedHashMap<String, MutableList<RouteStopUi>>()
+        val seenStops = HashSet<String>()
+        for (info in drawn) {
+            val fresh = ArrayList<String>()
+            for ((d, list) in info.stops) {
+                val out = merged.getOrPut(d) { mutableListOf() }
+                for (st in list) {
+                    val key = "$d|${st.bsId}"
+                    if (st.bsId != null && key in seenStops) continue  // shared by an earlier branch: once
+                    out += st
+                    if (st.bsId != null) fresh += key
+                }
+            }
+            seenStops += fresh
+        }
+        val stops = merged.mapValues { (dir, list) ->
+            val here = HashMap<String, MutableList<String>>()
+            val next = HashMap<String, MutableList<String>>()
+            for (v in vehicles) {
+                if (v.moveDir != dir || v.seq == null) continue
+                // Without the vehicle's own branch list (not loaded yet) the sequence number of the shown list is the best match.
+                val key = v.stopBsId ?: list.firstOrNull { it.seq == v.seq }?.bsId ?: continue
+                (if (v.seqKind == SeqKind.At) here else next).getOrPut(key) { mutableListOf() }.add(v.id)
+            }
+            val cut = if (followed != null && followed.moveDir == dir) list.indexOfFirst { it.bsId != null && it.bsId == followed.stopBsId } else -1
+            list.mapIndexed { i, st ->
+                val h = here[st.bsId].orEmpty()
+                val n = next[st.bsId].orEmpty()
+                st.copy(passed = cut >= 0 && i < cut, vehicleHere = h.isNotEmpty(), vehicleNext = n.isNotEmpty(), hereIds = h, nextIds = n)
+            }
+        }
 
         // ---- header ----
         val minAge = vehicles.filter { it.basis != PositionBasis.StopLevel }.mapNotNull { gpsAgeSec(it.gpsTm, nowMs) }.minOrNull()
         val (statusText, statusStale) = routeStatus(s.mode, minAge)
         val lines = LinkedHashMap<String, MutableList<List<LatLng>>>()
         val seenLines = HashSet<String>()
-        for (info in inp.infos) for ((d, parts) in info.lines) for (part in parts) {
+        for (info in drawn) for ((d, parts) in info.lines) for (part in parts) {
             if (part.isEmpty()) continue
             if (!seenLines.add("$d|${part.size}|${part.first()}|${part.last()}")) continue
             lines.getOrPut(d) { mutableListOf() } += part
@@ -417,7 +462,6 @@ class RouteStore internal constructor(
         val near = res.near
         val nearOk = near != null && near.d <= 600
 
-        val layers = settings?.layers?.value
         val gap = if (layers?.strip == true && shownList.isNotEmpty()) {
             val last = max(1, shownList.size - 1)
             GapStripUi(
@@ -439,7 +483,7 @@ class RouteStore internal constructor(
             circular = circular,
             statusText = statusText,
             statusStale = statusStale,
-            rows = res.rows,
+            rows = if (layers == null) res.rows else res.rows.map { if (it is RouteListRowUi.Bus) it.copy(meta = filterBusMeta(it.meta, layers)) else it },
             dir = dir,
             dirTabs = dirTabs,
             serviceLine = if (closed.isNotEmpty()) "" else serviceLineText(pick),
@@ -497,7 +541,7 @@ class RouteStore internal constructor(
         val vehOn = layers?.vehType == true
         val title = if (rideId != null) "탑승 중" + (if (vno.isNotEmpty()) " · $vno" else "")
         else (if (vno.isNotEmpty()) "$vno " else "") + "따라가는 중"
-        var (status, stale) = vehicleStatus(v, nowMs)
+        var (status, stale) = vehicleStatus(v, nowMs, layers)
         val type = if (vehOn) vehTypeText(v.lowFloor) else if (v.lowFloor == true) "저상" else ""
         if (type.isNotEmpty() && !vehOn) status += " · $type"
         val model = if (vehOn) vehModelText(v.modelYear, v.model) else ""
@@ -534,6 +578,8 @@ class RouteStore internal constructor(
             else it.copy(mode = LiveMode.Error, message = e.message ?: "error")
         }
     }
+
+    private fun <T> keepOr(cur: T, base: T, mine: T): T = if (cur == base) mine else cur
 
     private companion object {
         const val NEAR_TTL_MS = 20_000L

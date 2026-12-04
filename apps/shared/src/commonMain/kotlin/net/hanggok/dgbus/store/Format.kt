@@ -15,10 +15,10 @@ object Fmt {
     /** Drops the "(종점)" tag for narrow places. */
     fun shortStop(name: String): String = name.replace(STOP_TAG, " ").replace(SPACES, " ").trim()
 
-    /** `vehTypeLabel`: "저상" / "일반" / "" (unknown). */
+    /** `vehTypeLabel`: "저상" / "일반" / "" (unknown). The standard-bus text shows only with the detailed-type layer on ([detailed]). */
     fun vehTypeLabel(lowFloor: Boolean?, detailed: Boolean = false): String = when (lowFloor) {
         true -> "저상"
-        false -> "일반"
+        false -> if (detailed) "일반" else ""
         null -> ""
     }
 

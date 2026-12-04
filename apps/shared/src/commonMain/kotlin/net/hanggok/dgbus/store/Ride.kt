@@ -3,7 +3,7 @@ package net.hanggok.dgbus.store
 import com.russhwolf.settings.Settings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -59,7 +59,13 @@ private const val AWAY_MS = 30_000L
 private const val RECENT_MAX = 5
 private const val RECENT_KEY = "rideRecent"
 
-/** Ride detection and tracking (web `ride.js`). */
+/**
+ * Ride detection and tracking (web `ride.js`).
+ *
+ * Every transition runs as one transaction on an immutable [Core] (compare-and-set, retried on a
+ * race), so location fixes, timer ticks and UI actions on different threads never see half a change.
+ * Side effects (notices, saved recents, the [RouteStore] marks) run once after the transaction won.
+ */
 class RideController internal constructor(
     private val routeState: StateFlow<RouteUiState>,
     private val settings: Settings? = null,
@@ -67,240 +73,354 @@ class RideController internal constructor(
     private val notices: NoticeCenter? = null,
     private val fresh: (VehicleUi, Long) -> Boolean = ::defaultFresh,
     private val canVibrate: Boolean = true,
+    /** When given, the ride vehicle and the chosen stop are mirrored to it (`startRide`, `setRideTarget`, `endRide`). */
+    private val route: RouteStore? = null,
 ) {
     internal constructor(
         route: RouteStore,
         settings: Settings? = null,
         layers: StateFlow<MapLayers>? = null,
         notices: NoticeCenter? = null,
-    ) : this(route.state, settings, layers, notices)
+    ) : this(route.state, settings, layers, notices, route = route)
 
-    private class Cand(val t0: Long, val meLat: Double, val meLng: Double, var seen: Long)
-    private class Fix(val lat: Double, val lng: Double, val acc: Double?, val t: Long)
+    private data class Cand(val t0: Long, val meLat: Double, val meLng: Double, val seen: Long)
+    private data class Fix(val lat: Double, val lng: Double, val acc: Double?, val t: Long)
 
-    private val _state = MutableStateFlow(RideUiState(recents = loadRecents()))
-    val state: StateFlow<RideUiState> = _state.asStateFlow()
+    private data class Core(
+        val ui: RideUiState,
+        /** Persisted recent drop-off stops (all of them; [RideUiState.recents] is the view of the phase). */
+        val saved: List<StopRef>,
+        val cands: Map<String, Cand> = emptyMap(),
+        val dismissed: Set<String> = emptySet(),
+        val me: Fix? = null,
+        val awaySince: Long = 0L,
+        /** Last known position of the ridden bus on the stop list (web `ride.p`). */
+        val pos: Double? = null,
+        /** The haptic fired with the alert (the alert notice says so for as long as it stays). */
+        val vibrated: Boolean = false,
+        /** The ride vehicle and target last handed to the [RouteStore] (null vehicle = no ride). */
+        val mark: Mark = Mark(null, null),
+        /** Side effects of won transactions, in commit order; run by [drain]. */
+        val pending: List<() -> Unit> = emptyList(),
+    )
 
-    private val cands = HashMap<String, Cand>()
-    private val dismissed = HashSet<String>()
-    private var me: Fix? = null
-    private var awaySince = 0L
-    /** Last known position of the ridden bus on the stop list (web `ride.p`). */
-    private var pos: Double? = null
+    private data class Mark(val vehicleId: String?, val targetBsId: String?)
 
-    fun onFix(lat: Double, lng: Double, accM: Double?, nowMs: Long) {
-        me = Fix(lat, lng, accM, nowMs)
+    private val core = MutableStateFlow(loadRecents().let { Core(RideUiState(recents = it), it) })
+    private val draining = MutableStateFlow(false)
+    val state: StateFlow<RideUiState> = ProjectedStateFlow(core) { it.ui }
+
+    fun onFix(lat: Double, lng: Double, accM: Double?, nowMs: Long) = transact {
+        c = c.copy(me = Fix(lat, lng, accM, nowMs))
         evaluate(nowMs)
     }
 
     /** Re-evaluate without a new GPS fix (about once per second). */
-    fun tick(nowMs: Long) = evaluate(nowMs)
+    fun tick(nowMs: Long) = transact { evaluate(nowMs) }
 
-    fun accept() {
-        val s = _state.value
-        if (s.phase != RidePhase.Prompt) return
-        cands.remove(s.vehicleId)
-        val rs = routeState.value
-        val v = rs.vehicles.firstOrNull { it.id == s.vehicleId }
-        val stops = v?.let { stopsOf(rs, it) }
-        if (v == null || stops == null) {
-            toast("노선 정보를 불러온 뒤에 탑승 모드를 쓸 수 있어요")
-            clearPrompt()
-            _state.value = _state.value.copy(phase = RidePhase.Idle)
-            return
-        }
-        clearPrompt()
-        pos = busIndex(v, stops)
-        notices?.riding = true
-        _state.value = _state.value.copy(
-            phase = RidePhase.Pick, targetBsId = null, targetName = null, alerted = false, vibrate = false,
-            stops = stops, vehicleLabel = v.plate, note = "",
-        )
-        refreshRide(v, stops)
+    /** The rider says yes to the "did you board?" prompt. */
+    fun accept() = transact {
+        val s = ui
+        if (s.phase != RidePhase.Prompt) return@transact
+        c = c.copy(cands = c.cands - s.vehicleId)
+        beginPick(s.vehicleId)
     }
 
-    fun dismiss() {
-        val s = _state.value
-        if (s.phase != RidePhase.Prompt) return
-        dismissed += s.vehicleId
-        cands.remove(s.vehicleId)
-        clearPrompt()
-        _state.value = s.copy(phase = RidePhase.Idle, vehicleId = "", routeNo = "")
+    /**
+     * Starts the ride on [vehicleId] without the prompt (the follow bar's "탑승" button, web `startRide`):
+     * straight to picking the drop-off stop. Needs the vehicle and its stop list in the route state.
+     */
+    fun start(vehicleId: String) = transact {
+        c = c.copy(cands = c.cands - vehicleId)
+        beginPick(vehicleId)
     }
 
-    fun pick(bsId: String) {
-        val s = _state.value
-        if (s.phase != RidePhase.Pick) return
+    fun dismiss() = transact {
+        val s = ui
+        if (s.phase != RidePhase.Prompt) return@transact
+        c = c.copy(dismissed = c.dismissed + s.vehicleId, cands = c.cands - s.vehicleId)
+        clearPrompt()
+        ui = s.copy(phase = RidePhase.Idle, vehicleId = "", routeNo = "")
+    }
+
+    fun pick(bsId: String) = transact {
+        val s = ui
+        if (s.phase != RidePhase.Pick) return@transact
         val i = s.stops.indexOfFirst { it.bsId == bsId }
-        if (i < 0 || i < s.nextIndex) return
-        _state.value = s.copy(targetBsId = bsId, targetName = s.stops[i].name, stopsLeft = i - s.nextIndex + 1)
+        if (i < 0 || i < s.nextIndex) return@transact
+        ui = s.copy(targetBsId = bsId, targetName = s.stops[i].name, stopsLeft = i - s.nextIndex + 1)
     }
 
-    fun confirm() {
-        val s = _state.value
+    fun confirm() = transact {
+        val s = ui
         val id = s.targetBsId
         val name = s.targetName
-        if (s.phase != RidePhase.Pick || id == null || name == null) return
-        awaySince = 0
-        val recents = (listOf(StopRef(id, name)) + s.recents.filter { it.bsId != id }).take(RECENT_MAX)
-        saveRecents(recents)
-        _state.value = s.copy(phase = RidePhase.Riding, alerted = false, vibrate = false, recents = recents)
-        toast(
-            if (alertOn()) "탑승 모드 시작 · $name 전에 알려드려요" else "탑승 모드 시작 · 하차 알림은 꺼져 있어요",
-        )
-        notices?.clear(ALERT_KEY)
-    }
-
-    fun changeTarget() {
-        val s = _state.value
-        if (s.phase != RidePhase.Riding) return
-        notices?.clear(ALERT_KEY)
-        _state.value = s.copy(phase = RidePhase.Pick, vibrate = false)
-    }
-
-    fun end(msg: String? = null) {
-        val s = _state.value
-        if (s.phase == RidePhase.Idle) return
-        clearPrompt()
-        notices?.clear(ALERT_KEY)
-        notices?.riding = false
-        awaySince = 0
-        pos = null
-        cands.clear()
-        _state.value = RideUiState(recents = s.recents)
-        if (!msg.isNullOrEmpty()) toast(msg)
-    }
-
-    // ---------------------------------------------------------------- evaluation
-
-    private fun evaluate(now: Long) {
-        when (_state.value.phase) {
-            RidePhase.Idle -> detect(now)
-            RidePhase.Prompt -> Unit
-            RidePhase.Pick, RidePhase.Riding -> track(now)
-        }
-    }
-
-    private fun detect(now: Long) {
-        val m = me
-        if (!detectOn() || m == null || now - m.t > FIX_MAX_AGE_MS) {
-            cands.clear()
-            return
-        }
-        val rs = routeState.value
-        val list = rs.followedId?.let { id -> rs.vehicles.filter { it.id == id } } ?: rs.vehicles
-        val ids = list.map { it.id }.toSet()
-        cands.entries.removeAll { (id, c) -> id !in ids && now - c.seen > RIDE_GRACE_MS }
-        for (v in list) {
-            if (v.id in dismissed || stopsOf(rs, v) == null) continue
-            if (candidate(v, m, now)) {
-                openPrompt(v, rs, now)
-                return
-            }
-        }
-    }
-
-    private fun candidate(v: VehicleUi, m: Fix, now: Long): Boolean {
-        val lat = v.lat
-        val lng = v.lng
-        val gap = if (v.basis == PositionBasis.Precise && lat != null && lng != null) rideDistM(m.lat, m.lng, lat, lng) else Double.POSITIVE_INFINITY
-        val lagM = max(0.0, v.speedKmh ?: 0.0) / 3.6 * ((v.ageSec(now) ?: 5) + BUFFER_SEC)
-        val allow = min(200.0, RIDE_NEAR_M + min(30.0, m.acc ?: 0.0) + lagM)
-        var c = cands[v.id]
-        if (gap > allow || !fresh(v, now)) {
-            if (c != null && now - c.seen > RIDE_GRACE_MS) cands.remove(v.id)
-            return false
-        }
-        if (c == null) {
-            c = Cand(now, m.lat, m.lng, now)
-            cands[v.id] = c
-        }
-        c.seen = now
-        return now - c.t0 >= RIDE_SEC * 1000L && rideDistM(c.meLat, c.meLng, m.lat, m.lng) >= RIDE_MOVE_M
-    }
-
-    private fun openPrompt(v: VehicleUi, rs: RouteUiState, now: Long) {
-        val c = cands[v.id]
-        val min = if (c != null) max(1, ((now - c.t0) / 60_000L).toInt()) else 1
-        val no = rs.routeNo.ifEmpty { v.routeNo }
-        _state.value = _state.value.copy(phase = RidePhase.Prompt, vehicleId = v.id, routeNo = no, vehicleLabel = v.plate)
-        notices?.show(
-            Notice(
-                NoticeKind.Prompt, PROMPT_KEY, "$no · ${v.plate} 에 타셨나요?",
-                "${min}분째 이 버스와 같이 움직이고 있어요", listOf("네, 내릴 곳 고르기", "아니요"),
-            ),
-        )
-    }
-
-    private fun track(now: Long) {
-        val rs = routeState.value
-        val s = _state.value
-        val v = rs.vehicles.firstOrNull { it.id == s.vehicleId }
-        val stops = if (v != null) stopsOf(rs, v) ?: s.stops else s.stops
-        if (v != null) busIndex(v, stops)?.let { pos = it }
-        if (s.phase == RidePhase.Riding) {
-            checkAway(v, now)
-            if (_state.value.phase != RidePhase.Riding) return
-        }
+        if (s.phase != RidePhase.Pick || id == null || name == null) return@transact
+        val saved = (listOf(StopRef(id, name)) + c.saved.filter { it.bsId != id }).take(RECENT_MAX)
+        c = c.copy(awaySince = 0L, saved = saved, vibrated = false)
+        later { saveRecents(saved) }
+        ui = s.copy(phase = RidePhase.Riding, alerted = false, vibrate = false)
+        toast(if (alertOn()) "탑승 모드 시작 · $name 전에 알려드려요" else "탑승 모드 시작 · 하차 알림은 꺼져 있어요")
+        clearAlert()
+        // the note and an immediate one-stop-before alert / arrival check, as on the web
+        val (v, stops) = locate()
         refreshRide(v, stops)
     }
 
-    private fun refreshRide(v: VehicleUi?, stops: List<RouteStopUi>) {
-        var s = _state.value
-        val next = nextIdx(pos)
-        var ti = s.targetBsId?.let { id -> stops.indexOfFirst { it.bsId == id } }?.takeIf { it >= 0 }
-        if (s.phase == RidePhase.Pick && ti != null && ti < next) ti = null
-        if (s.phase == RidePhase.Riding && ti != null) {
-            val p = pos
-            if (p != null && p >= ti) {
-                end("${stops[ti].name} 도착 · 탑승을 종료했어요")
-                return
-            }
-        }
-        val left = ti?.let { it - next + 1 }
-        var alerted = s.alerted
-        var vibrate = s.vibrate
-        if (s.phase == RidePhase.Riding && alertOn() && left != null && left <= 1 && !alerted) {
-            alerted = true
-            vibrate = canVibrate
-        }
-        val note = if (s.phase == RidePhase.Riding) {
-            if (alertOn()) "한 정거장 전에 화면 위 알림과 진동으로 알려드려요" else "하차 알림이 꺼져 있어요 (설정에서 켤 수 있어요)"
-        } else ""
-        s = s.copy(
-            stops = stops, nextIndex = next,
-            targetBsId = ti?.let { stops[it].bsId }, targetName = ti?.let { stops[it].name },
-            nextStopName = stops.getOrNull(min(next, stops.size - 1))?.name,
-            stopsLeft = left, note = note, alerted = alerted, vibrate = vibrate,
-        )
-        _state.value = s
-        if (s.phase == RidePhase.Riding && alertOn() && alerted && ti != null) {
-            val t = stops[ti]
-            val dm = if (v?.lat != null && v.lng != null) rideDistM(v.lat, v.lng, t.lat, t.lng) else null
-            notices?.show(
-                Notice(
-                    NoticeKind.Alert, ALERT_KEY, "다음 정류장에서 내리세요",
-                    t.name + (if (dm != null) " · 약 ${fmtDist(dm)}" else "") + (if (s.vibrate) " · 진동 ✓" else " · 하차 준비"),
-                ),
-            )
-        }
+    fun changeTarget() = transact {
+        val s = ui
+        if (s.phase != RidePhase.Riding) return@transact
+        clearAlert()
+        ui = s.copy(phase = RidePhase.Pick, vibrate = false)
     }
 
-    private fun checkAway(v: VehicleUi?, now: Long) {
-        val m = me
-        val lat = v?.lat
-        val lng = v?.lng
-        if (m == null || now - m.t > FIX_MAX_AGE_MS) {
-            awaySince = 0
+    fun end(msg: String? = null) = transact { endRide(msg) }
+
+    // ---------------------------------------------------------------- transaction
+
+    private fun transact(block: Tx.() -> Unit) {
+        while (true) {
+            val cur = core.value
+            val tx = Tx(cur)
+            tx.block()
+            if (core.compareAndSet(cur, tx.finish())) break
+        }
+        drain()
+    }
+
+    /**
+     * Runs the queued side effects in commit order, one thread at a time, so a late thread cannot
+     * show a notice after the transaction that ended the ride already cleared it.
+     */
+    private fun drain() {
+        if (!draining.compareAndSet(expect = false, update = true)) return
+        try {
+            while (true) {
+                val batch = core.getAndUpdate { if (it.pending.isEmpty()) it else it.copy(pending = emptyList()) }.pending
+                if (batch.isEmpty()) break
+                batch.forEach { it() }
+            }
+        } finally {
+            draining.value = false
+        }
+        if (core.value.pending.isNotEmpty()) drain()
+    }
+
+    /**
+     * Mirrors the ride vehicle and target to the [RouteStore] (list and map highlight the drop-off
+     * stop) and tells the notice bar a ride is on (a pending Update notice waits).
+     */
+    private fun applyMark(old: Mark, new: Mark) {
+        notices?.riding = new.vehicleId != null
+        val r = route ?: return
+        val id = new.vehicleId
+        if (id == null) {
+            if (old.vehicleId != null) r.endRide()
             return
         }
-        if (v == null || lat == null || lng == null) return
-        if (rideDistM(m.lat, m.lng, lat, lng) <= AWAY_M) {
-            awaySince = 0
-            return
+        val started = old.vehicleId != id
+        if (started) r.startRide(id)
+        if (started || old.targetBsId != new.targetBsId) r.setRideTarget(new.targetBsId)
+    }
+
+    /** One run of a transition: works on a private copy of the state and collects its side effects. */
+    private inner class Tx(var c: Core) {
+        val effects = ArrayList<() -> Unit>()
+
+        var ui: RideUiState
+            get() = c.ui
+            set(v) {
+                c = c.copy(ui = v)
+            }
+
+        fun later(f: () -> Unit) {
+            effects += f
         }
-        if (awaySince == 0L) awaySince = now
-        else if (now - awaySince > AWAY_MS) end("버스와 멀어져서 탑승을 종료했어요")
+
+        fun finish(): Core {
+            val u = c.ui.copy(recents = visibleRecents(c))
+            val on = u.phase == RidePhase.Pick || u.phase == RidePhase.Riding
+            val mark = if (on) Mark(u.vehicleId, u.targetBsId) else Mark(null, null)
+            val old = c.mark
+            if (mark != old) later { applyMark(old, mark) }
+            return c.copy(ui = u, mark = mark, pending = if (effects.isEmpty()) c.pending else c.pending + effects)
+        }
+
+        fun toast(text: String) = later { notices?.show(Notice(NoticeKind.Toast, TOAST_KEY, text)) }
+        fun clearPrompt() = later { notices?.clear(PROMPT_KEY) }
+        fun clearAlert() = later { notices?.clear(ALERT_KEY) }
+
+        /** The ridden vehicle and its stop list (the last known list when the vehicle is gone); updates the bus position. */
+        fun locate(): Pair<VehicleUi?, List<RouteStopUi>> {
+            val rs = routeState.value
+            val s = ui
+            val v = rs.vehicles.firstOrNull { it.id == s.vehicleId }
+            val stops = if (v != null) stopsOf(rs, v) ?: s.stops else s.stops
+            if (v != null) busIndex(v, stops)?.let { c = c.copy(pos = it) }
+            return v to stops
+        }
+
+        fun beginPick(vehicleId: String) {
+            val rs = routeState.value
+            val v = rs.vehicles.firstOrNull { it.id == vehicleId }
+            val stops = v?.let { stopsOf(rs, it) }
+            if (v == null || stops == null) {
+                toast("노선 정보를 불러온 뒤에 탑승 모드를 쓸 수 있어요")
+                clearPrompt()
+                ui = ui.copy(phase = RidePhase.Idle)
+                return
+            }
+            clearPrompt()
+            c = c.copy(pos = busIndex(v, stops), awaySince = 0L, vibrated = false)
+            ui = ui.copy(
+                phase = RidePhase.Pick, vehicleId = v.id, routeNo = rs.routeNo.ifEmpty { v.routeNo },
+                targetBsId = null, targetName = null, alerted = false, vibrate = false,
+                stops = stops, vehicleLabel = v.plate, note = "",
+            )
+            refreshRide(v, stops)
+        }
+
+        fun endRide(msg: String?) {
+            if (ui.phase == RidePhase.Idle) return
+            clearPrompt()
+            clearAlert()
+            c = c.copy(awaySince = 0L, pos = null, cands = emptyMap(), vibrated = false, ui = RideUiState())
+            if (!msg.isNullOrEmpty()) toast(msg)
+        }
+
+        // ------------------------------------------------------------ evaluation
+
+        fun evaluate(now: Long) {
+            when (ui.phase) {
+                RidePhase.Idle -> detect(now)
+                RidePhase.Prompt -> Unit
+                RidePhase.Pick, RidePhase.Riding -> track(now)
+            }
+        }
+
+        private fun detect(now: Long) {
+            val m = c.me
+            if (!detectOn() || m == null || now - m.t > FIX_MAX_AGE_MS) {
+                c = c.copy(cands = emptyMap())
+                return
+            }
+            val rs = routeState.value
+            val list = rs.followedId?.let { id -> rs.vehicles.filter { it.id == id } } ?: rs.vehicles
+            val ids = list.map { it.id }.toSet()
+            c = c.copy(cands = c.cands.filterNot { (id, cd) -> id !in ids && now - cd.seen > RIDE_GRACE_MS })
+            for (v in list) {
+                if (v.id in c.dismissed || stopsOf(rs, v) == null) continue
+                if (candidate(v, m, now)) {
+                    openPrompt(v, rs, now)
+                    return
+                }
+            }
+        }
+
+        private fun candidate(v: VehicleUi, m: Fix, now: Long): Boolean {
+            val lat = v.lat
+            val lng = v.lng
+            val gap = if (v.basis == PositionBasis.Precise && lat != null && lng != null) rideDistM(m.lat, m.lng, lat, lng) else Double.POSITIVE_INFINITY
+            val lagM = max(0.0, v.speedKmh ?: 0.0) / 3.6 * ((v.ageSec(now) ?: 5) + BUFFER_SEC)
+            val allow = min(200.0, RIDE_NEAR_M + min(30.0, m.acc ?: 0.0) + lagM)
+            var cd = c.cands[v.id]
+            if (gap > allow || !fresh(v, now)) {
+                if (cd != null && now - cd.seen > RIDE_GRACE_MS) c = c.copy(cands = c.cands - v.id)
+                return false
+            }
+            if (cd == null) cd = Cand(now, m.lat, m.lng, now)
+            cd = cd.copy(seen = now)
+            c = c.copy(cands = c.cands + (v.id to cd))
+            return now - cd.t0 >= RIDE_SEC * 1000L && rideDistM(cd.meLat, cd.meLng, m.lat, m.lng) >= RIDE_MOVE_M
+        }
+
+        private fun openPrompt(v: VehicleUi, rs: RouteUiState, now: Long) {
+            val cd = c.cands[v.id]
+            val min = if (cd != null) max(1, ((now - cd.t0) / 60_000L).toInt()) else 1
+            val no = rs.routeNo.ifEmpty { v.routeNo }
+            ui = ui.copy(phase = RidePhase.Prompt, vehicleId = v.id, routeNo = no, vehicleLabel = v.plate)
+            later {
+                notices?.show(
+                    Notice(
+                        NoticeKind.Prompt, PROMPT_KEY, "$no · ${v.plate} 에 타셨나요?",
+                        "${min}분째 이 버스와 같이 움직이고 있어요", listOf("네, 내릴 곳 고르기", "아니요"),
+                    ),
+                )
+            }
+        }
+
+        private fun track(now: Long) {
+            val (v, stops) = locate()
+            if (ui.phase == RidePhase.Riding) {
+                checkAway(v, now)
+                if (ui.phase != RidePhase.Riding) return
+            }
+            refreshRide(v, stops)
+        }
+
+        fun refreshRide(v: VehicleUi?, stops: List<RouteStopUi>) {
+            val s = ui
+            val next = nextIdx(c.pos)
+            var ti = s.targetBsId?.let { id -> stops.indexOfFirst { it.bsId == id } }?.takeIf { it >= 0 }
+            if (s.phase == RidePhase.Pick && ti != null && ti < next) ti = null
+            if (s.phase == RidePhase.Riding && ti != null) {
+                val p = c.pos
+                if (p != null && p >= ti) {
+                    endRide("${stops[ti].name} 도착 · 탑승을 종료했어요")
+                    return
+                }
+            }
+            val left = ti?.let { it - next + 1 }
+            val alertOn = alertOn()
+            val riding = s.phase == RidePhase.Riding
+            var alerted = s.alerted
+            var vibrate = false
+            if (riding && alertOn && left != null && left <= 1 && !alerted) {
+                alerted = true
+                vibrate = canVibrate
+                c = c.copy(vibrated = canVibrate)
+            }
+            val note = if (riding) {
+                if (alertOn) "한 정거장 전에 화면 위 알림과 진동으로 알려드려요" else "하차 알림이 꺼져 있어요 (설정에서 켤 수 있어요)"
+            } else ""
+            ui = s.copy(
+                stops = stops, nextIndex = next,
+                targetBsId = ti?.let { stops[it].bsId }, targetName = ti?.let { stops[it].name },
+                nextStopName = stops.getOrNull(min(next, stops.size - 1))?.name,
+                stopsLeft = left, note = note, alerted = alerted, vibrate = vibrate,
+            )
+            if (riding && !alertOn) clearAlert()
+            if (riding && alertOn && alerted && ti != null) {
+                val t = stops[ti]
+                val dm = if (v?.lat != null && v.lng != null) rideDistM(v.lat, v.lng, t.lat, t.lng) else null
+                val vibrated = c.vibrated
+                later {
+                    notices?.show(
+                        Notice(
+                            NoticeKind.Alert, ALERT_KEY, "다음 정류장에서 내리세요",
+                            t.name + (if (dm != null) " · 약 ${fmtDist(dm)}" else "") + (if (vibrated) " · 진동 ✓" else " · 하차 준비"),
+                        ),
+                    )
+                }
+            }
+        }
+
+        private fun checkAway(v: VehicleUi?, now: Long) {
+            val m = c.me
+            val lat = v?.lat
+            val lng = v?.lng
+            if (m == null || now - m.t > FIX_MAX_AGE_MS) {
+                c = c.copy(awaySince = 0L)
+                return
+            }
+            if (v == null || lat == null || lng == null) return
+            if (rideDistM(m.lat, m.lng, lat, lng) <= AWAY_M) {
+                c = c.copy(awaySince = 0L)
+                return
+            }
+            if (c.awaySince == 0L) c = c.copy(awaySince = now)
+            else if (now - c.awaySince > AWAY_MS) endRide("버스와 멀어져서 탑승을 종료했어요")
+        }
     }
 
     // ---------------------------------------------------------------- helpers
@@ -308,12 +428,17 @@ class RideController internal constructor(
     private fun detectOn() = layers?.value?.detect ?: true
     private fun alertOn() = layers?.value?.rideAlert ?: true
 
-    private fun clearPrompt() {
-        notices?.clear(PROMPT_KEY)
-    }
-
-    private fun toast(text: String) {
-        notices?.show(Notice(NoticeKind.Toast, TOAST_KEY, text))
+    /**
+     * What the pick chips show: recent drop-offs the bus has not passed yet (index >= next stop),
+     * named as in the ridden direction (web `renderRide`). Other phases list all saved ones.
+     */
+    private fun visibleRecents(c: Core): List<StopRef> {
+        val s = c.ui
+        if (s.phase != RidePhase.Pick) return c.saved
+        return c.saved.mapNotNull { r ->
+            val i = s.stops.indexOfFirst { it.bsId == r.bsId }
+            if (i >= s.nextIndex && i >= 0) StopRef(r.bsId, s.stops[i].name) else null
+        }
     }
 
     private fun stopsOf(rs: RouteUiState, v: VehicleUi): List<RouteStopUi>? {
@@ -363,9 +488,11 @@ class RideController internal constructor(
     }
 }
 
-/** Fresh GPS only: not lost and not older than 15 s. */
-internal fun defaultFresh(v: VehicleUi, now: Long): Boolean =
-    v.freshness(now) != Freshness.Lost && (v.ageSec(now) ?: 0) <= 15
+/**
+ * A bus counts while its position is not lost (30 s, the detection adds the way it ran meanwhile as `lagM`).
+ * The 15 s cap is for the rider's own GPS fix and is applied to it (`FIX_MAX_AGE_MS`), not to the bus.
+ */
+internal fun defaultFresh(v: VehicleUi, now: Long): Boolean = v.freshness(now) != Freshness.Lost
 
 private fun fmtDist(m: Double): String =
     if (m < 1000) "${max(10, (m / 10).roundToInt() * 10)}m" else "${(m / 100).roundToInt() / 10.0}km"

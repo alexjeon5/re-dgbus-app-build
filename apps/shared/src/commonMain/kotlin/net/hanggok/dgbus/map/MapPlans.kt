@@ -44,15 +44,15 @@ fun planRouteStops(
         stops.forEachIndexed { index, s ->
             val id = s.bsId ?: ""
             val end = index == 0 || index == stops.size - 1
-            val selected = selectedBsId != null && id == selectedBsId && current
-            val ride = rideTargetBsId != null && id == rideTargetBsId && current
+            val selected = s.bsId != null && s.bsId == selectedBsId
+            val ride = s.bsId != null && s.bsId == rideTargetBsId
             val served = express.active && id in express.servedBsIds
             val showName = selected || ride ||
                 (current && (zoom >= labelZoom || (served && express.showNames)))
             out += StopMarkerPlan(
                 bsId = id, name = s.name, lat = s.lat, lng = s.lng, dir = dir, index = index, end = end,
                 visible = index % step == 0 || end || selected || ride,
-                dimmed = !current && !selected, showName = showName,
+                dimmed = !current && !selected && !ride, showName = showName,
                 express = served, selected = selected, rideTarget = ride,
             )
         }
@@ -152,7 +152,7 @@ data class PillGroup(val leader: PillItem, val members: List<PillItem>)
  */
 fun groupPills(items: List<PillItem>, dx: Double = 34.0, dy: Double = 26.0): List<PillGroup> {
     val ranked = items.filter { it.x.isFinite() && it.y.isFinite() }
-        .sortedWith(compareBy<PillItem>({ !it.pinned }, { if (it.dist.isNaN()) Double.POSITIVE_INFINITY else it.dist }, { it.id }))
+        .sortedWith(compareBy<PillItem>({ !it.pinned }, { if (it.dist.isFinite()) it.dist else Double.POSITIVE_INFINITY }, { it.id }))
     val assigned = HashSet<String>()
     val groups = ArrayList<PillGroup>()
     for (leader in ranked) {
@@ -215,14 +215,23 @@ fun expressPlan(route: RouteUiState, zoom: Double, layers: MapLayers): ExpressPl
 }
 
 /** Ids to cull in around/neighbour mode: keep <= 40 within 1200 m of the centre (web `applyPriority`). */
-fun applyPriority(vehicles: List<VehicleUi>, centerLat: Double, centerLng: Double, protectedIds: Set<String>): Set<String> {
+fun applyPriority(vehicles: List<VehicleUi>, centerLat: Double, centerLng: Double, protectedIds: Set<String>): Set<String> =
+    cullByPriority(vehicles, centerLat, centerLng, protectedIds, null)
+
+/** As above, and with [nowMs] a non-protected [Freshness.Lost] vehicle is culled so it takes no slot of the cap. */
+fun applyPriority(vehicles: List<VehicleUi>, centerLat: Double, centerLng: Double, protectedIds: Set<String>, nowMs: Long): Set<String> =
+    cullByPriority(vehicles, centerLat, centerLng, protectedIds, nowMs)
+
+private fun cullByPriority(
+    vehicles: List<VehicleUi>, centerLat: Double, centerLng: Double, protectedIds: Set<String>, nowMs: Long?,
+): Set<String> {
     val culled = HashSet<String>()
     val eligible = ArrayList<Pair<VehicleUi, Double>>()
     for (v in vehicles) {
         if (v.id in protectedIds) continue
         val lat = v.lat
         val lng = v.lng
-        if (lat == null || lng == null) { culled += v.id; continue }
+        if (lat == null || lng == null || (nowMs != null && v.freshness(nowMs) == Freshness.Lost)) { culled += v.id; continue }
         eligible += v to haversineM(centerLat, centerLng, lat, lng)
     }
     eligible.sortedBy { it.second }.forEachIndexed { rank, (v, d) ->

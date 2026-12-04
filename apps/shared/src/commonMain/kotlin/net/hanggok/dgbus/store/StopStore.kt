@@ -54,6 +54,7 @@ class StopStore internal constructor(
     private val routeJob = MutableStateFlow<Job?>(null)
     private val settingsJob = MutableStateFlow<Job?>(null)
     private val refreshJob = MutableStateFlow<Job?>(null)
+    private val timetableJobs = MutableStateFlow<Set<Job>>(emptySet())
     private val started = MutableStateFlow(false)
 
     /** What the grouped rows are derived from: the last good response, the fetch error and the user's choices. */
@@ -87,7 +88,10 @@ class StopStore internal constructor(
         nameJob.getAndUpdate { null }?.cancel()
         oppositeJob.getAndUpdate { null }?.cancel()
         settingsJob.getAndUpdate { null }?.cancel()
-        if (refreshJob.getAndUpdate { null }?.also { it.cancel() } != null) _state.update { it.copy(refreshing = false) }
+        routeJob.getAndUpdate { null }?.cancel()
+        timetableJobs.getAndUpdate { emptySet() }.forEach { it.cancel() }
+        refreshJob.getAndUpdate { null }?.cancel()
+        _state.update { if (it.refreshing) it.copy(refreshing = false) else it }
     }
 
     /** Same as [stop]. */
@@ -99,7 +103,7 @@ class StopStore internal constructor(
      */
     fun refresh() {
         if (_state.getAndUpdate { it.copy(refreshing = true) }.refreshing) return
-        val job = scope.launch {
+        val job = scope.launch(start = CoroutineStart.LAZY) {
             val request = async {
                 try {
                     apply(api.stopInfo(bsId, refresh = true))
@@ -113,7 +117,8 @@ class StopStore internal constructor(
             request.await()
             _state.update { it.copy(refreshing = false) }
         }
-        refreshJob.value = job
+        refreshJob.getAndUpdate { job }?.cancel()
+        job.start()
     }
 
     /** Open/close a same-route-number group (a group of one row has nothing to open). */
@@ -132,12 +137,14 @@ class StopStore internal constructor(
         inputs.update { it.copy(route = route?.state?.value) }
         publish()
         if (route == null) return
-        routeJob.value = scope.launch {
+        val job = scope.launch(start = CoroutineStart.LAZY) {
             route.state.collect { st ->
                 inputs.update { it.copy(route = st) }
                 publish()
             }
         }
+        routeJob.getAndUpdate { job }?.cancel()
+        job.start()
     }
 
     private fun watchSettings() {
@@ -146,9 +153,11 @@ class StopStore internal constructor(
         if (running?.isActive == true) return
         val job = scope.launch(start = CoroutineStart.LAZY) {
             var vehType = layers.value.vehType
+            var liveTime = layers.value.showLiveTime
             layers.collect { l ->
-                if (l.vehType != vehType) {
+                if (l.vehType != vehType || l.showLiveTime != liveTime) {
                     vehType = l.vehType
+                    liveTime = l.showLiveTime
                     publish()
                 }
             }
@@ -247,7 +256,7 @@ class StopStore internal constructor(
     private fun derive(s: StopUiState, inp: Inputs): Pair<StopUiState, Set<Triple<String, String, String>>> {
         val info = inp.info
         val footer = ArrayList<String>()
-        if (info?.updatedAt != null) footer += kstClockSeconds(info.updatedAt) + " 기준"
+        if (info?.updatedAt != null && settings?.layers?.value?.showLiveTime != false) footer += kstClockSeconds(info.updatedAt) + " 기준"
         inp.fetchError?.let { footer += "정류장 정보 불러오기 실패: $it" }
         info?.arrivalError?.takeIf { it.isNotEmpty() }?.let { footer += it }
         if (info?.index?.building == true) footer += "노선 정보 준비 중"
@@ -255,7 +264,7 @@ class StopStore internal constructor(
         val route = inp.route
         val builder = StopRowsBuilder(
             info, clock.now().toEpochMilliseconds(), timetable, settings?.layers?.value?.vehType == true,
-            route?.let { r -> r.branches.map { it.routeId }.toSet() }, inp.open,
+            route?.let { r -> r.branches.map { it.routeId }.ifEmpty { r.routeId.split(',') }.filter { it.isNotEmpty() }.toSet() }, inp.open,
         )
         if (route != null) builder.route(route.branchAll, route.listBranchId, route.dir)
         val built = builder.build()
@@ -275,7 +284,7 @@ class StopStore internal constructor(
             var mine = false
             loading.update { cur -> if (key in cur) cur.also { mine = false } else (cur + key).also { mine = true } }
             if (!mine) continue
-            scope.launch {
+            val job = scope.launch(start = CoroutineStart.LAZY) {
                 try {
                     repo.load(key.first, key.second, key.third)
                 } finally {
@@ -283,6 +292,12 @@ class StopStore internal constructor(
                 }
                 publish()
             }
+            timetableJobs.update { it + job }
+            job.invokeOnCompletion {
+                timetableJobs.update { set -> set - job }
+                loading.update { it - key }
+            }
+            job.start()
         }
     }
 

@@ -24,6 +24,7 @@ import net.hanggok.dgbus.store.SearchStore
 import net.hanggok.dgbus.store.SettingsStore
 import net.hanggok.dgbus.store.StopCatalogCache
 import net.hanggok.dgbus.store.StopStore
+import net.hanggok.dgbus.store.systemNowMs
 
 /**
  * Entry point of the shared module, one per app process:
@@ -49,7 +50,8 @@ class Dgbus private constructor(parts: Parts) : AutoCloseable {
         scope: CoroutineScope,
         closeables: List<AutoCloseable> = emptyList(),
         prefs: Settings? = null,
-    ) : this(Parts(auth, feed, api, favorites, settings, scope, closeables, prefs))
+        nowMs: () -> Long = ::systemNowMs,
+    ) : this(Parts(auth, feed, api, favorites, settings, scope, closeables, prefs, nowMs))
 
     private class Parts(
         val auth: AuthManager,
@@ -62,6 +64,8 @@ class Dgbus private constructor(parts: Parts) : AutoCloseable {
         val closeables: List<AutoCloseable> = emptyList(),
         /** Plain preferences, also used by the recent-search list; null keeps it in memory. */
         val prefs: Settings? = null,
+        /** Wall clock of the notice bar (toast expiry); tests inject their own. */
+        val nowMs: () -> Long = ::systemNowMs,
     ) {
         companion object {
             fun create(config: DgbusConfig, platform: PlatformDeps): Parts {
@@ -89,6 +93,7 @@ class Dgbus private constructor(parts: Parts) : AutoCloseable {
     private val scope = parts.scope
     private val closeables = parts.closeables
     private val prefs = parts.prefs
+    private val nowMs = parts.nowMs
     private val closed = MutableStateFlow(false)
     private val catalog = StopCatalogCache(api)
     private val timetable = net.hanggok.dgbus.store.TimetableRepository(api, scope = scope)
@@ -135,7 +140,7 @@ class Dgbus private constructor(parts: Parts) : AutoCloseable {
     private val recentStore by lazy { net.hanggok.dgbus.store.RecentStore(prefs) }
     fun recents(): net.hanggok.dgbus.store.RecentStore = recentStore
 
-    private val noticeCenter by lazy { net.hanggok.dgbus.store.NoticeCenter() }
+    private val noticeCenter by lazy { net.hanggok.dgbus.store.NoticeCenter(nowMs) }
     fun notices(): net.hanggok.dgbus.store.NoticeCenter = noticeCenter
 
     fun rideController(routeStore: RouteStore): net.hanggok.dgbus.store.RideController =

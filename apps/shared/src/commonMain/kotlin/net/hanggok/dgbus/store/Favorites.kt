@@ -113,9 +113,9 @@ class FavoritesStore(private val settings: Settings) {
         if (routeNo.isEmpty()) return false
         var now = false
         update { list ->
-            val had = list.any { it.kind == FavoriteKind.Route && it.routeNo == routeNo }
+            val had = list.any { it.kind == FavoriteKind.Route && (it.routeNo ?: it.title) == routeNo }
             now = !had
-            if (had) list.filterNot { it.kind == FavoriteKind.Route && it.routeNo == routeNo }
+            if (had) list.filterNot { it.kind == FavoriteKind.Route && (it.routeNo ?: it.title) == routeNo }
             else list.filterNot { it.id == favRouteId(routeNo) } + Favorite(
                 id = favRouteId(routeNo), kind = FavoriteKind.Route, title = routeNo, region = regionOfRouteTCd(routeTCd.ifEmpty { null }),
                 routeNo = routeNo, routeId = routeId.ifEmpty { null }, routeTCd = routeTCd.ifEmpty { null },
@@ -126,7 +126,7 @@ class FavoritesStore(private val settings: Settings) {
     }
 
     fun isStopFav(bsId: String): Boolean = _items.value.any { it.kind == FavoriteKind.Stop && (it.bsId ?: it.id) == bsId }
-    fun isRouteFav(routeNo: String): Boolean = _items.value.any { it.kind == FavoriteKind.Route && it.routeNo == routeNo }
+    fun isRouteFav(routeNo: String): Boolean = _items.value.any { it.kind == FavoriteKind.Route && (it.routeNo ?: it.title) == routeNo }
 
     fun remove(id: String) = update { list -> list.filterNot { it.id == id } }
 

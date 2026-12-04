@@ -2,6 +2,7 @@ package net.hanggok.dgbus.store
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -9,6 +10,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.launch
 import net.hanggok.dgbus.Region
 import net.hanggok.dgbus.api.DgbusApi
@@ -28,22 +30,27 @@ class SearchStore internal constructor(
 ) : AutoCloseable {
     private val _state = MutableStateFlow(SearchUiState())
     val state: StateFlow<SearchUiState> = _state.asStateFlow()
-    private var job: Job? = null
+    private val job = MutableStateFlow<Job?>(null)
+    /** The query whose shown result was cut for autocomplete; null when the result is a full search. */
+    private val autoFor = MutableStateFlow<String?>(null)
 
     /** [auto] = autocomplete mode: nothing opens by itself, the result is cut to a few numbers/stops. */
     fun query(text: String, auto: Boolean) {
-        job?.cancel()
         val q = text.trim()
         if (q.isEmpty()) {
-            job = null
+            job.getAndUpdate { null }?.cancel()
+            autoFor.value = null
             _state.value = SearchUiState()
             return
         }
+        autoFor.value = if (auto) q else null
         _state.value = _state.value.copy(query = q, searching = true, error = null)
-        job = scope.launch {
+        val next = scope.launch(start = CoroutineStart.LAZY) {
             delay(debounceMs)
             _state.value = fetch(q, auto)
         }
+        job.getAndUpdate { next }?.cancel()
+        next.start()
     }
 
     fun query(text: String) = query(text, auto = false)
@@ -56,7 +63,7 @@ class SearchStore internal constructor(
     fun submit(text: String): SearchAction {
         val q = text.trim()
         val s = _state.value
-        if (q.isEmpty() || s.query != q || s.searching) {
+        if (q.isEmpty() || s.query != q || s.searching || autoFor.value == q) {
             query(q, auto = false)
             return SearchAction.Results
         }
@@ -66,8 +73,8 @@ class SearchStore internal constructor(
     /** Searches [text] at once (no debounce, full result) and applies the submit rules to it. */
     suspend fun submitNow(text: String): SearchAction {
         val q = text.trim()
-        job?.cancel()
-        job = null
+        job.getAndUpdate { null }?.cancel()
+        autoFor.value = null
         if (q.isEmpty()) {
             _state.value = SearchUiState()
             return SearchAction.Results
@@ -105,8 +112,7 @@ class SearchStore internal constructor(
 
     /** Cancels the search in flight; the last result stays. */
     override fun close() {
-        job?.cancel()
-        job = null
+        job.getAndUpdate { null }?.cancel()
         _state.value = _state.value.copy(searching = false)
     }
 
@@ -125,7 +131,7 @@ class SearchStore internal constructor(
             title = no,
             subtitle = ends.ifEmpty { null },
             routeTCd = routeTCd,
-            express = isExpressCode(routeTCd),
+            express = if (routeTCd != null) isExpressCode(routeTCd) else no.trim().let { it.startsWith("급") || it.startsWith("직행") },
             region = regionOfRouteTCd(routeTCd),
             branchLabel = branch,
             roundTrip = round,

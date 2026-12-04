@@ -144,9 +144,9 @@ internal fun aroundMeta(v: VehicleUi, layers: MapLayers): List<String> {
         typeLabel(v.lowFloor).takeIf { it.isNotEmpty() }?.let(out::add)
         modelLabel(v.model, v.modelYear).takeIf { it.isNotEmpty() }?.let(out::add)
     } else if (v.lowFloor == true) out += "저상"
-    v.plate.takeIf { it.isNotEmpty() }?.let(out::add)
-    v.dstBsNm?.takeIf { it.isNotEmpty() }?.let { out += "다음 $it" }
-    v.speedKmh?.takeIf { it > 0 }?.let { out += speedText(it) + "km/h" }
+    if (layers.showVno) v.plate.takeIf { it.isNotEmpty() }?.let(out::add)
+    if (layers.showNextStop) v.dstBsNm?.takeIf { it.isNotEmpty() }?.let { out += "다음 $it" }
+    if (layers.showSpeed) v.speedKmh?.takeIf { it > 0 }?.let { out += speedText(it) + "km/h" }
     return out
 }
 

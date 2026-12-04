@@ -1,9 +1,11 @@
 package net.hanggok.dgbus.map
 
+import kotlinx.coroutines.flow.MutableStateFlow
 import net.hanggok.dgbus.model.LatLng
 import net.hanggok.dgbus.store.PositionBasis
 import net.hanggok.dgbus.store.TrackChunk
 import net.hanggok.dgbus.store.VehicleUi
+import kotlin.concurrent.Volatile
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.asin
@@ -31,6 +33,10 @@ class MotionFrame(
  *
  * Feed every server snapshot to [ingest]; draw with [frame] on each display tick. Vertices are
  * 1 m apart, so the speed in m/s is the number of vertices to consume per second.
+ *
+ * Route and Around frames share one store (web `S.vehicles`), Neighbor frames have their own (web
+ * `S.neighbors`): a frame only expires, rekeys and counts absence inside its own store. All calls are
+ * serialized, so [ingest] may run on a network thread while [frame] runs on the UI thread.
  */
 class MotionEngine {
     private class TrailPoint(val p: LatLng, val t: Long)
@@ -60,16 +66,36 @@ class MotionEngine {
         }
     }
 
-    private val states = HashMap<String, State>()
+    /** Short critical sections only, so a spin on a compare-and-set is cheaper than a suspending mutex. */
+    private class Gate {
+        private val held = MutableStateFlow(false)
+
+        inline fun <T> locked(block: () -> T): T {
+            while (!held.compareAndSet(expect = false, update = true)) Unit
+            try {
+                return block()
+            } finally {
+                held.value = false
+            }
+        }
+    }
+
+    private val gate = Gate()
+    private val vehicleStates = HashMap<String, State>()
+    private val neighborStates = HashMap<String, State>()
+
+    private fun storeOf(source: MotionSource) = if (source == MotionSource.Neighbor) neighborStates else vehicleStates
 
     /** Ids the engine must keep while the server stops listing them (followed or ridden bus), until [FOLLOW_LOST_MS] of confirmed absence. */
+    @Volatile
     var protectedIds: Set<String> = emptySet()
 
     /** `old to new` id pairs of the last [ingest]: the same vehicle came back under a new id. */
+    @Volatile
     var lastRekeys: List<Pair<String, String>> = emptyList()
         private set
 
-    fun ingest(vehicles: List<VehicleUi>, nowMs: Long, source: MotionSource) =
+    fun ingest(vehicles: List<VehicleUi>, nowMs: Long, source: MotionSource): Unit =
         ingest(vehicles, nowMs, source, informative = true)
 
     /**
@@ -86,7 +112,9 @@ class MotionEngine {
         center: LatLng? = null,
         radiusM: Double = 0.0,
         branchInformative: Map<String, Boolean> = emptyMap(),
-    ) {
+    ): Unit = gate.locked {
+        val states = storeOf(source)
+        val keep = protectedIds
         val incoming = vehicles.filter { it.id.isNotEmpty() }
         val incomingIds = incoming.mapTo(HashSet()) { it.id }
         val seen = HashSet<String>()
@@ -99,7 +127,7 @@ class MotionEngine {
             val stopPos = validStopPos(item)
             var s = states[item.id]
             if (s == null) {
-                s = rekey(item, incomingIds)
+                s = rekey(states, item, incomingIds)
                 if (s != null) {
                     rekeys.add(s.id to item.id)
                     s.id = item.id
@@ -139,6 +167,7 @@ class MotionEngine {
                 s.stopLevel = true
                 s.queue.clear()
                 s.lastPosNo = 0
+                s.frac = 0.0
                 val at = s.pos ?: stopPos
                 if (s.pos == null) s.pos = stopPos
                 s.tween = Tween(at, stopPos, nowMs, STOP_TWEEN_MS)
@@ -151,7 +180,7 @@ class MotionEngine {
             if (id in seen) continue
             if (!routeFrame && nowMs - s.lastSeen > EXPIRE_MS) { gone.add(id); continue }
             val info = s.routeId?.let { branchInformative[it] } ?: informative
-            if (id in protectedIds) {
+            if (id in keep) {
                 if (source == MotionSource.Neighbor) continue
                 val at = s.absentAt
                 if (at != null) s.absentMs += min(10_000L, max(0L, nowMs - at))
@@ -173,9 +202,22 @@ class MotionEngine {
 
     fun frame(id: String, nowMs: Long): MotionFrame? = frame(id, nowMs, 0.0)
 
-    /** [metersPerPx] > 0 widens the trail cap to [TAIL_PX] pixels (web `drawTails`); 0 keeps the [TAIL_M] floor. */
-    fun frame(id: String, nowMs: Long, metersPerPx: Double): MotionFrame? {
-        val s = states[id] ?: return null
+    /**
+     * [metersPerPx] > 0 caps the trail at max([TAIL_M], [TAIL_PX] pixels) (web `drawTails`); without a
+     * scale (<= 0) only the [TAIL_MS] age limit applies. The route store is searched before the neighbor store.
+     */
+    fun frame(id: String, nowMs: Long, metersPerPx: Double): MotionFrame? = gate.locked {
+        val s = vehicleStates[id] ?: neighborStates[id]
+        if (s == null) null else drawFrame(s, nowMs, metersPerPx)
+    }
+
+    /** Same as [frame] but for the vehicle of [source]'s store, when both stores hold [id]. */
+    fun frame(id: String, nowMs: Long, metersPerPx: Double, source: MotionSource): MotionFrame? = gate.locked {
+        val s = storeOf(source)[id]
+        if (s == null) null else drawFrame(s, nowMs, metersPerPx)
+    }
+
+    private fun drawFrame(s: State, nowMs: Long, metersPerPx: Double): MotionFrame? {
         val dt = s.lastFrameMs?.let { min(0.25, max(0L, nowMs - it) / 1000.0) } ?: 0.0
         s.lastFrameMs = nowMs
         var pos: LatLng? = null
@@ -215,25 +257,40 @@ class MotionEngine {
     private fun trailOf(s: State, cur: LatLng, nowMs: Long, metersPerPx: Double): List<LatLng> {
         val t = s.trail
         while (t.isNotEmpty() && nowMs - t[0].t > TAIL_MS) t.removeAt(0)
-        val maxLen = max(TAIL_M, TAIL_PX * metersPerPx)
-        var len = 0.0
-        var k = t.size - 1
-        while (k > 0) {
-            len += distM(t[k].p, t[k - 1].p)
-            if (len > maxLen) break
-            k--
+        if (metersPerPx > 0) {
+            val maxLen = max(TAIL_M, TAIL_PX * metersPerPx)
+            var len = 0.0
+            var k = t.size - 1
+            while (k > 0) {
+                len += distM(t[k].p, t[k - 1].p)
+                if (len > maxLen) break
+                k--
+            }
+            if (k > 0) t.subList(0, k).clear()
         }
-        if (k > 0) t.subList(0, k).clear()
         if (s.ambient || s.stopLevel || t.size < 2) return emptyList()
         val out = t.mapTo(ArrayList(t.size + 1)) { it.p }
         if (out.last() != cur) out.add(cur)
         return out
     }
 
-    fun drop(id: String) { states.remove(id) }
-    fun clear() { states.clear() }
-    fun contains(id: String): Boolean = id in states
-    val size: Int get() = states.size
+    fun drop(id: String) = gate.locked {
+        vehicleStates.remove(id)
+        neighborStates.remove(id)
+        Unit
+    }
+
+    /** Drops [id] from [source]'s store only. */
+    fun drop(id: String, source: MotionSource) = gate.locked { storeOf(source).remove(id); Unit }
+
+    fun clear() = gate.locked {
+        vehicleStates.clear()
+        neighborStates.clear()
+    }
+
+    fun contains(id: String): Boolean = gate.locked { id in vehicleStates || id in neighborStates }
+    fun contains(id: String, source: MotionSource): Boolean = gate.locked { id in storeOf(source) }
+    val size: Int get() = gate.locked { vehicleStates.size + neighborStates.size }
 
     private fun graceMs(source: MotionSource) = when (source) {
         MotionSource.Route -> GRACE_ROUTE_MS
@@ -242,7 +299,7 @@ class MotionEngine {
     }
 
     /** Same plate + same routeId that is not listed this time and unique: it is the same bus under a new crf id. */
-    private fun rekey(item: VehicleUi, incomingIds: Set<String>): State? {
+    private fun rekey(states: HashMap<String, State>, item: VehicleUi, incomingIds: Set<String>): State? {
         val plate = item.plate
         val routeId = item.routeId
         if (plate.isEmpty() || routeId.isNullOrEmpty()) return null

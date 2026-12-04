@@ -4,6 +4,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -251,30 +255,56 @@ class TimetableRepository(
         scope?.launch { load(routeNo, routeId, dir) }
     }
 
-    /** Loads the timetable unless a fresh entry exists; concurrent callers share one request. */
+    /**
+     * Loads the timetable unless a fresh entry exists; concurrent callers share one request. The request
+     * runs detached from the caller that started it: that caller being cancelled does not abort the others.
+     */
     internal suspend fun load(routeNo: String, routeId: String, dir: String): Entry {
         val now = nowMs()
         val day = ServiceDay.dateString(now)
         val key = "$routeId|$dir|$day"
         cache.value[key]?.takeIf { fresh(it.failedAt, now) }?.let { return it }
+        return shared(inflight, key) {
+            val entry = fetch(routeNo, routeId, dir, now)
+            cache.update { m -> m.filterKeys { it.endsWith("|$day") } + (key to entry) }
+            entry
+        }
+    }
+
+    /**
+     * Joins the request running for [key] or starts [produce] in a scope the repository owns (the caller's
+     * dispatcher, no caller job). The shared answer is always completed, also when [produce] throws anything.
+     * A request that ended cancelled is retried while the caller is still active.
+     */
+    private suspend fun <T : Any> shared(inflight: MutableStateFlow<Map<String, Deferred<T>>>, key: String, produce: suspend () -> T): T {
         while (true) {
+            currentCoroutineContext().ensureActive()
             val cur = inflight.value
-            cur[key]?.let { return it.await() }
-            val mine = CompletableDeferred<Entry>()
-            if (!inflight.compareAndSet(cur, cur + (key to mine))) continue
+            val running = cur[key]
+            val answer = if (running != null) running else {
+                val mine = CompletableDeferred<T>()
+                if (!inflight.compareAndSet(cur, cur + (key to mine))) continue
+                detached().launch {
+                    val result = try {
+                        Result.success(produce())
+                    } catch (t: Throwable) {
+                        Result.failure(t)
+                    }
+                    inflight.update { if (it[key] === mine) it - key else it }
+                    result.fold({ mine.complete(it) }, { mine.completeExceptionally(it) })
+                }
+                mine
+            }
             try {
-                val entry = fetch(routeNo, routeId, dir, now)
-                cache.update { m -> m.filterKeys { it.endsWith("|$day") } + (key to entry) }
-                mine.complete(entry)
-                return entry
+                return answer.await()
             } catch (e: CancellationException) {
-                mine.cancel()
-                throw e
-            } finally {
-                inflight.update { it - key }
+                currentCoroutineContext().ensureActive()
             }
         }
     }
+
+    private suspend fun detached(): CoroutineScope =
+        CoroutineScope(SupervisorJob() + (scope?.coroutineContext ?: currentCoroutineContext()).minusKey(Job))
 
     private suspend fun fetch(routeNo: String, routeId: String, dir: String, now: Long): Entry {
         val day = ServiceDay.epochDay(now)
@@ -328,28 +358,16 @@ class TimetableRepository(
         val day = ServiceDay.dateString(now)
         val key = "$routeNo|$day"
         freshToday(routeNo, now)?.let { return it }
-        while (true) {
-            val cur = todayInflight.value
-            cur[key]?.let { return it.await() }
-            val mine = CompletableDeferred<TodayEntry>()
-            if (!todayInflight.compareAndSet(cur, cur + (key to mine))) continue
-            try {
-                val entry = try {
-                    TodayEntry(cleanToday(api.routesTrips(routeNo).today), null)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    TodayEntry(null, now)
-                }
-                todays.update { m -> m.filterKeys { it.endsWith("|$day") } + (key to entry) }
-                mine.complete(entry)
-                return entry
+        return shared(todayInflight, key) {
+            val entry = try {
+                TodayEntry(cleanToday(api.routesTrips(routeNo).today), null)
             } catch (e: CancellationException) {
-                mine.cancel()
                 throw e
-            } finally {
-                todayInflight.update { it - key }
+            } catch (_: Exception) {
+                TodayEntry(null, now)
             }
+            todays.update { m -> m.filterKeys { it.endsWith("|$day") } + (key to entry) }
+            entry
         }
     }
 

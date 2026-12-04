@@ -133,8 +133,17 @@ internal fun busIndex(v: VehicleUi, stops: List<RouteStopUi>): Double? {
 internal fun busRowPassed(nextIdx: Int?, passedBefore: Int, isFollowed: Boolean, aboveFollowed: Boolean): Boolean =
     !isFollowed && aboveFollowed && nextIdx != null && nextIdx >= 0 && passedBefore >= 0 && nextIdx <= passedBefore
 
-/** Meta parts of a bus row: branch, freshness, distance from me, speed, age. */
-internal fun busMeta(v: VehicleUi, branchText: String, me: LatLng?, nowMs: Long): List<String> {
+private val AGE_PART = Regex("""\d+초 전""")
+private val SPEED_PART = Regex("""(\d+(\.\d+)?km/h|정차 중)""")
+
+/** Drops the speed and age parts of a bus row's meta that the settings hide (web `data-hide-speed`, `data-hide-livetime`). */
+internal fun filterBusMeta(meta: List<String>, layers: MapLayers?): List<String> {
+    if (layers == null) return meta
+    return meta.filter { !(!layers.showLiveTime && AGE_PART.matches(it)) && !(!layers.showSpeed && SPEED_PART.matches(it)) }
+}
+
+/** Meta parts of a bus row: branch, freshness, distance from me, speed, age ([layers] hides speed and age). */
+internal fun busMeta(v: VehicleUi, branchText: String, me: LatLng?, nowMs: Long, layers: MapLayers? = null): List<String> {
     val fr = routeFreshness(v, nowMs)
     val out = mutableListOf<String>()
     if (branchText.isNotEmpty()) out += branchText
@@ -149,19 +158,21 @@ internal fun busMeta(v: VehicleUi, branchText: String, me: LatLng?, nowMs: Long)
         out += if ((v.speedKmh ?: 0.0) > 0) numText(v.speedKmh!!) + "km/h" else "정차 중"
         gpsAgeSec(v.gpsTm, nowMs)?.let { out += "${max(1, it)}초 전" }
     }
-    return out
+    return filterBusMeta(out, layers)
 }
 
-/** Status of one vehicle for the follow bar (web `liveStatus`). */
-internal fun vehicleStatus(v: VehicleUi, nowMs: Long): Pair<String, Boolean> {
+/** Status of one vehicle for the follow bar (web `liveStatus`); [layers] hides the speed and age parts. */
+internal fun vehicleStatus(v: VehicleUi, nowMs: Long, layers: MapLayers? = null): Pair<String, Boolean> {
     val fr = routeFreshness(v, nowMs)
     if (fr == Freshness.StopLevel) return "정류장 단위 위치" to true
     val age = gpsAgeSec(v.gpsTm, nowMs)
-    val moving = if ((v.speedKmh ?: 0.0) > 0) numText(v.speedKmh!!) + "km/h" else "정차 중"
+    val showAge = layers?.showLiveTime != false
+    val moving = if (layers?.showSpeed == false) null else if ((v.speedKmh ?: 0.0) > 0) numText(v.speedKmh!!) + "km/h" else "정차 중"
     return when (fr) {
-        Freshness.Lost -> "위치 확인 중 · ${age}초 전" to true
-        Freshness.Delayed -> "위치 ${age}초 전 · $moving" to true
-        else -> "실시간" + (if (age != null) " · ${max(1, age)}초 전" else "") + " · $moving" to false
+        Freshness.Lost -> "위치 확인 중" + (if (showAge && age != null) " · ${age}초 전" else "") to true
+        Freshness.Delayed ->
+            (if (showAge && age != null) "위치 ${age}초 전" else "위치 지연") + (if (moving != null) " · $moving" else "") to true
+        else -> "실시간" + (if (age != null && showAge) " · ${max(1, age)}초 전" else "") + (if (moving != null) " · $moving" else "") to false
     }
 }
 
