@@ -49,35 +49,78 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section("화면") {
-                    SegmentBar(items: [.init(id: ThemePref.light, title: "라이트"),
-                                       .init(id: ThemePref.dark, title: "다크"),
-                                       .init(id: ThemePref.system, title: "시스템 따라")],
-                               selection: theme.state) { theme.send(.setTheme($0)) }
+                    SegmentBar(
+                        items: [
+                            .init(id: ThemePref.light, title: "라이트"),
+                            .init(id: ThemePref.dark, title: "다크"),
+                            .init(id: ThemePref.system, title: "시스템 따라"),
+                        ],
+                        selection: theme.state
+                    ) { theme.send(.setTheme($0)) }
+                        .frame(minHeight: Tokens.touch)
                         .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
                         .listRowBackground(Color.clear)
+                        .accessibilityLabel("화면 테마")
                 }
+
                 group("표시할 정보", info)
                 group("지도", map)
                 group("알림", alerts)
-                DisclosureGroup("고급") {
-                    ForEach(advanced) { row($0) }
+
+                Section {
+                    DisclosureGroup {
+                        ForEach(advanced) { row($0) }
+                    } label: {
+                        Text("고급")
+                            .frame(minHeight: Tokens.touch, alignment: .leading)
+                    }
                 }
 
-                Section("즐겨찾기") {
-                    ForEach(favorites.state) { f in
-                        HStack {
-                            Text(f.name)
-                            if let no = f.routeNo, f.kind == .route, no != f.name { Text(no).foregroundStyle(Tokens.muted) }
+                if !favorites.state.isEmpty {
+                    Section("즐겨찾기") {
+                        ForEach(favorites.state) { f in
+                            HStack(spacing: 8) {
+                                if f.kind == .route, let no = f.routeNo {
+                                    RouteSign(
+                                        no: no,
+                                        region: f.region,
+                                        express: HomeHelpers.isExpress(routeNo: no, routeTCd: f.routeTCd),
+                                        size: .small
+                                    )
+                                }
+                                Text(f.kind == .stop && !f.alias.isEmpty ? f.alias : f.name)
+                                    .lineLimit(1)
+                                if f.kind == .stop, !f.alias.isEmpty, f.alias != f.name {
+                                    Text(f.name)
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(Tokens.muted)
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            .frame(minHeight: Tokens.touch)
                         }
-                    }
-                    .onDelete { idx in idx.map { favorites.state[$0].id }.forEach { favorites.send(.removeFavorite($0)) } }
-                    .onMove { from, to in
-                        if let f = from.first { favorites.send(.moveFavorite(from: f, to: to > f ? to - 1 : to)) }
+                        .onDelete { idx in
+                            idx.map { favorites.state[$0].id }.forEach { favorites.send(.removeFavorite($0)) }
+                        }
+                        .onMove { from, to in
+                            if let f = from.first {
+                                favorites.send(.moveFavorite(from: f, to: to > f ? to - 1 : to))
+                            }
+                        }
                     }
                 }
 
                 if case .authenticated = auth.state {
-                    Button("로그아웃", role: .destructive) { Task { await env.backend.logout() } }
+                    Section {
+                        Button(role: .destructive) {
+                            Task { await env.backend.logout() }
+                        } label: {
+                            Text("로그아웃")
+                                .frame(maxWidth: .infinity, minHeight: Tokens.touch, alignment: .leading)
+                        }
+                        .accessibilityLabel("로그아웃")
+                    }
                 }
 
                 Section {
@@ -90,8 +133,17 @@ struct SettingsView: View {
             .navigationTitle("설정")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("완료") { dismiss() } }
-                ToolbarItem(placement: .topBarLeading) { EditButton() }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("완료") { dismiss() }
+                        .frame(minHeight: Tokens.touch)
+                        .accessibilityLabel("설정 닫기")
+                }
+                if !favorites.state.isEmpty {
+                    ToolbarItem(placement: .topBarLeading) {
+                        EditButton()
+                            .frame(minHeight: Tokens.touch)
+                    }
+                }
             }
         }
     }
@@ -102,9 +154,14 @@ struct SettingsView: View {
 
     private func row(_ t: Toggle2) -> some View {
         Toggle(isOn: Binding(get: { layers.state[t.key] }, set: { layers.send(.setLayer(t.key, $0)) })) {
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(t.title)
-                if let n = t.note { Text(n).font(.system(size: 12)).foregroundStyle(Tokens.muted) }
+                    .font(.system(size: 15))
+                if let n = t.note {
+                    Text(n)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Tokens.muted)
+                }
             }
         }
         .frame(minHeight: Tokens.touch)

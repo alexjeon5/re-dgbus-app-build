@@ -32,6 +32,11 @@ enum MapMath {
     static let catalogMinZoom = 15.0
     static let catalogMaxMarkers = 700
     static let stopLabelZoom = 17.0
+    static let tailZoom = 14.0
+    static let stoppedMaxDistanceM = 60.0
+    static let priorityRangeM = 1200.0
+    static let priorityMax = 40
+    static let followIntervalMs: Int64 = 700
     static let areaMaxRadius = 1000.0
     static let areaZoomOutRadius = 2500.0
 
@@ -66,6 +71,24 @@ enum MapMath {
         let y = sin(dl) * cos(p2)
         let x = cos(p1) * sin(p2) - sin(p1) * cos(p2) * cos(dl)
         return (atan2(y, x) * 180 / .pi + 360).truncatingRemainder(dividingBy: 360)
+    }
+
+    /// Nearest stop within `maxM` metres (web `stopped.js nearestStop`).
+    static func nearestStop(lat: Double, lng: Double, stops: [CatalogStopPos], maxM: Double = stoppedMaxDistanceM) -> CatalogStopPos? {
+        guard lat.isFinite, lng.isFinite, abs(lat) <= 90, abs(lng) <= 180, maxM.isFinite, maxM >= 0 else { return nil }
+        let latDegMargin = maxM / 110_000.0
+        var nearest: CatalogStopPos?
+        var best = maxM
+        for s in stops {
+            guard s.lat.isFinite, s.lng.isFinite, abs(s.lat) <= 90, abs(s.lng) <= 180 else { continue }
+            if abs(s.lat - lat) > latDegMargin { continue }
+            let m = distanceM(lat, lng, s.lat, s.lng)
+            if m <= best && (nearest == nil || m < best) {
+                nearest = s
+                best = m
+            }
+        }
+        return nearest
     }
 }
 
@@ -110,23 +133,33 @@ struct StopMarkerPlan: Equatable, Identifiable {
     let dimmed: Bool
     let showName: Bool
     let selected: Bool
+    var express: Bool = false
+    var rideTarget: Bool = false
+    var nearPin: Bool = false
 }
 
-/// Port of `applyStopVisibility`: thin stops by tier step, keep ends and the selected stop,
-/// dim the other direction, names only from the label zoom and only for the active direction.
+/// Port of `applyStopVisibility`: thin stops by tier step, keep ends and highlighted stops,
+/// dim the other direction, names from label zoom (or z >= 13 for active express stops).
 func planRouteStops(_ stops: [MapStopInput], activeDir: String?, zoom: Double, selectedBsId: String?,
-                    namesLayer: Bool = false) -> [StopMarkerPlan] {
+                    namesLayer: Bool = false, rideTargetBsId: String? = nil, nearPinBsId: String? = nil,
+                    hoverBsId: String? = nil, expressActive: Bool = false) -> [StopMarkerPlan] {
     let tier = StopTier.at(zoom: zoom)
-    let labelZoom = namesLayer ? 15.0 : MapMath.stopLabelZoom
+    let labelZoom = namesLayer ? MapMath.catalogMinZoom : MapMath.stopLabelZoom
     var out: [StopMarkerPlan] = []
     for s in stops {
-        let selected = selectedBsId != nil && s.bsId == selectedBsId
-        let visible = selected || s.end || s.index % tier.step == 0
-        if !visible { continue }
         let active = activeDir == nil || s.dir == activeDir
+        let isPicked = selectedBsId != nil && s.bsId == selectedBsId
+        let isHover = hoverBsId != nil && s.bsId == hoverBsId && active
+        let selected = isPicked || isHover
+        let rideTarget = rideTargetBsId != nil && s.bsId == rideTargetBsId && active
+        let nearPin = nearPinBsId != nil && s.bsId == nearPinBsId && active
+        let visible = selected || rideTarget || nearPin || s.end || s.index % tier.step == 0
+        if !visible { continue }
+        let showName = selected || rideTarget || (active && (zoom >= labelZoom || (expressActive && zoom >= 13.0)))
         out.append(StopMarkerPlan(id: "\(s.dir)-\(s.id)", bsId: s.bsId, name: s.name, lat: s.lat, lng: s.lng,
-                                  tier: tier, dimmed: !active && !selected,
-                                  showName: (active && zoom >= labelZoom) || selected, selected: selected))
+                                  tier: tier, dimmed: !active && !selected && !rideTarget,
+                                  showName: showName, selected: selected,
+                                  express: expressActive, rideTarget: rideTarget, nearPin: nearPin))
     }
     return out
 }

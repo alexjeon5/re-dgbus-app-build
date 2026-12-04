@@ -451,6 +451,11 @@ internal fun Vehicle.toUi(hintTCd: String? = null): VehicleUi {
         moveDir = moveDir,
         seq = stopSeq,
         seqKind = kind,
+        vhcNo = vhcNo,
+        gpsTm = gpsTm,
+        dstBsNm = chunks.lastOrNull { !it.dstBsNm.isNullOrBlank() }?.dstBsNm,
+        chunks = chunks.map { TrackChunk(it.posNo, it.speed, it.v) },
+        stopPos = stopPos,
     )
 }
 

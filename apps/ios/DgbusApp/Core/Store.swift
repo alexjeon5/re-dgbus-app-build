@@ -13,6 +13,36 @@ enum StoreIntent {
     case moveFavorite(from: Int, to: Int)
     case setTheme(ThemePref)
     case setLayer(LayerKeyUi, Bool)
+    // home
+    case backToMe
+    case selectNearStop(String)
+    case refreshCards(force: Bool)
+    case setFavSort(FavSortUi)
+    case updateFavorite(id: String, alias: String?, routes: [String]?)
+    case moveFavoriteBy(id: String, delta: Int)
+    case toggleStopFavorite(bsId: String, name: String, lat: Double?, lng: Double?)
+    case toggleRouteFavorite(routeNo: String, routeId: String, routeTCd: String, dir: String?)
+    // route
+    case setDir(String)
+    case setBranch(String?)
+    case toggleFork(String)
+    case meMoved(lat: Double, lng: Double, accuracy: Double?)
+    case meLost
+    // stop
+    case refresh
+    case toggleGroup(String)
+    // ride (Store<RideUiState>)
+    case rideFix(lat: Double, lng: Double, accuracy: Double?)
+    case rideTick
+    case rideAccept, rideDismiss, rideConfirm, rideChangeTarget
+    case rideEnd(message: String?)
+    case ridePick(String)
+    // notices / recents (Store<NoticeUi?> / Store<[RecentUi]>)
+    case noticeTick
+    case noticeClear(String)
+    case pushRecent(RecentUi)
+    case removeRecent(RecentUi)
+    case clearRecents
 }
 
 /// Observable wrapper over a shared-module `StateFlow` (or the fake's stream).

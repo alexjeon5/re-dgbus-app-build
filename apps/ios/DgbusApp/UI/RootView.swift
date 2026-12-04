@@ -11,8 +11,14 @@ struct RootView: View {
     @ObservedObject private var favorites: Store<[Favorite]>
     @ObservedObject private var layers: Store<MapLayersUi>
     @ObservedObject private var catalog: Store<[CatalogStopPos]>
+    @ObservedObject private var notices: Store<NoticeUi?>
     @State private var showLogin = false
     @State private var snap: SheetSnap = .half
+    @State private var liveSheetHeight: CGFloat = 0
+    @State private var sheetDragging = false
+    @State private var clusterBuses: [MapBus]? = nil
+    @State private var startGeoRequested = false
+    @State private var startGpsApplied = false
 
     init(env: AppEnvironment) {
         _home = StateObject(wrappedValue: env.backend.homeStore())
@@ -21,6 +27,12 @@ struct RootView: View {
         favorites = env.backend.favorites
         layers = env.backend.layers
         catalog = env.backend.catalog
+        notices = env.backend.notices
+    }
+
+    private var locationKey: String? {
+        guard let c = location.coordinate else { return nil }
+        return "\(c.latitude),\(c.longitude)"
     }
 
     var body: some View {
@@ -31,13 +43,20 @@ struct RootView: View {
                          focus: router.mapFocus)
                     .ignoresSafeArea()
                 panels(wide: wide, size: geo.size, safe: geo.safeAreaInsets)
-                overlayTop
+                overlayControls(wide: wide, size: geo.size)
                 followChip(wide: wide, size: geo.size)
                 overlayNotice(wide: wide)
             }
             .onChange(of: wide, initial: true) { _, v in router.wide = v }
             .onChange(of: layoutKey(wide: wide, size: geo.size), initial: true) { _, _ in
-                mapModel.insets = insets(wide: wide, size: geo.size, safe: geo.safeAreaInsets)
+                if !sheetDragging {
+                    mapModel.insets = insets(wide: wide, size: geo.size, safe: geo.safeAreaInsets)
+                }
+            }
+            .onChange(of: sheetDragging) { _, dragging in
+                if !dragging {
+                    mapModel.insets = insets(wide: wide, size: geo.size, safe: geo.safeAreaInsets)
+                }
             }
             .onChange(of: router.stack) { _, _ in snap = defaultSnap }
         }
@@ -46,13 +65,49 @@ struct RootView: View {
         .sheet(isPresented: $router.showSearch) { SearchView() }
         .sheet(isPresented: $router.showSettings) { SettingsView() }
         .fullScreenCover(isPresented: $showLogin) { LoginView() }
+        .confirmationDialog(
+            "겹친 버스 선택",
+            isPresented: Binding(get: { clusterBuses != nil }, set: { if !$0 { clusterBuses = nil } }),
+            titleVisibility: .visible
+        ) {
+            ForEach(clusterBuses ?? []) { bus in
+                Button(clusterBusTitle(bus)) {
+                    clusterBuses = nil
+                    router.focusMap(lat: bus.lat, lng: bus.lng, zoom: 16)
+                    if let id = bus.routeId {
+                        router.push(.route(id, routeNo: bus.routeNo))
+                    }
+                }
+            }
+            Button("닫기", role: .cancel) { clusterBuses = nil }
+        }
         .onChange(of: auth.state, initial: true) { _, _ in showLogin = needsLogin }
         .onChange(of: home.state, initial: true) { _, _ in publishWidget() }
         .onChange(of: favorites.state) { _, _ in publishWidget() }
         .onChange(of: location.denied) { _, d in if d { router.toast("위치 권한이 꺼져 있어요. 설정에서 켜 주세요") } }
+        .onChange(of: location.errorMessage) { _, msg in if let msg { router.toast(msg) } }
+        .onChange(of: locationKey) { _, _ in handleFirstGpsFix() }
+        .onChange(of: mapModel.route == nil) { _, isHome in
+            if isHome { mapModel.motion = env.backend.motionHome() }
+        }
+        .task {
+            await applyInitialGeoPosition()
+        }
+        .task(id: notices.state?.key) {
+            guard notices.state != nil else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                if Task.isCancelled { break }
+                notices.send(.noticeTick)
+            }
+        }
         .onAppear {
             home.start()
             catalog.start()
+            notices.start()
+            if mapModel.route == nil {
+                mapModel.motion = env.backend.motionHome()
+            }
             mapModel.onBusTap = { b in
                 if mapModel.route != nil {
                     mapModel.follow?(b.id)
@@ -61,8 +116,46 @@ struct RootView: View {
                 }
             }
             mapModel.onStopTap = { id in router.push(.stop(id)) }
+            mapModel.onClusterTap = { buses in clusterBuses = buses }
         }
-        .onDisappear { home.stop() }
+        .onDisappear {
+            home.stop()
+            notices.stop()
+        }
+    }
+
+    // MARK: start position (MP1)
+
+    @MainActor
+    private func applyInitialGeoPosition() async {
+        guard !startGeoRequested else { return }
+        startGeoRequested = true
+        guard !startGpsApplied, location.coordinate == nil, router.stack.isEmpty else { return }
+        if let pos = await env.backend.startPosition(gpsLat: nil, gpsLng: nil),
+           !startGpsApplied, !mapModel.userPanned, router.stack.isEmpty {
+            let z = pos.source == "gps" ? 15.0 : MapMath.defaultZoom
+            router.focusMap(lat: pos.lat, lng: pos.lng, zoom: z)
+        }
+    }
+
+    @MainActor
+    private func handleFirstGpsFix() {
+        guard !startGpsApplied, let c = location.coordinate else { return }
+        startGpsApplied = true
+        Task {
+            let pos = await env.backend.startPosition(gpsLat: c.latitude, gpsLng: c.longitude)
+            guard !mapModel.userPanned, router.stack.isEmpty else { return }
+            let lat = pos?.lat ?? c.latitude
+            let lng = pos?.lng ?? c.longitude
+            router.focusMap(lat: lat, lng: lng, zoom: 15)
+        }
+    }
+
+    private func clusterBusTitle(_ bus: MapBus) -> String {
+        if !bus.label.isEmpty && bus.label != bus.routeNo {
+            return "\(bus.routeNo) · \(bus.label)"
+        }
+        return bus.routeNo
     }
 
     // MARK: layout / insets
@@ -87,7 +180,7 @@ struct RootView: View {
         "\(wide)-\(Int(size.width))x\(Int(size.height))-\(snap)-\(router.stack.count)-\(router.topRoute != nil)-\(router.topStop != nil)"
     }
 
-    /// Area of the map covered by panels. Wide: the left stack of 380 pt panels. Phone: the bottom sheet.
+    /// Area of the map covered by panels. Wide: the left stack of 380 pt panels with 12 pt gaps. Phone: the bottom sheet.
     private func insets(wide: Bool, size: CGSize, safe: EdgeInsets) -> ViewInsets {
         if wide {
             let n = panelCount
@@ -100,6 +193,11 @@ struct RootView: View {
 
     private var panelCount: Int {
         router.topRoute != nil || router.topStop != nil ? 2 : 1
+    }
+
+    private func currentSheetBottomSpace(size: CGSize) -> CGFloat {
+        let h = liveSheetHeight > 0 ? liveSheetHeight : snap.height(in: size.height)
+        return h + 8
     }
 
     // MARK: pieces
@@ -115,22 +213,91 @@ struct RootView: View {
         }
     }
 
-    private var overlayTop: some View {
-        VStack {
-            HStack(alignment: .top) {
-                ConnectionBanner(state: connection.state)
+    /// Single notice bar priority: shared alert/prompt > shared toast > local toast > shared update/status > zoom-out status.
+    private var activeNotice: NoticeUi? {
+        if let n = notices.state, n.kind == .alert || n.kind == .prompt {
+            return n
+        }
+        if let n = notices.state, n.kind == .toast {
+            return n
+        }
+        if let local = router.notice, !local.isEmpty {
+            return NoticeUi(kind: .toast, key: "local-toast", text: local, sub: nil, actions: [])
+        }
+        if let n = notices.state {
+            return n
+        }
+        if mapModel.route == nil && mapModel.stop == nil && home.state.zoomed {
+            return NoticeUi(kind: .status, key: "home-zoom", text: "주변 버스는 지도 확대 후 표시", sub: nil, actions: [])
+        }
+        return nil
+    }
+
+    @MainActor
+    private func handleNoticeAction(_ notice: NoticeUi, action: String) {
+        if action == "새로고침" {
+            home.send(.refreshCards(force: true))
+        }
+        notices.send(.noticeClear(notice.key))
+    }
+
+    private var mapButtons: some View {
+        GlassGroup(spacing: 8) {
+            VStack(spacing: 8) {
+                MapControlButton(icon: .settings, label: "지도 표시와 설정") { router.showSettings = true }
+                MapControlButton(icon: .locate, label: "내 위치",
+                                 tint: location.coordinate == nil ? Tokens.fg : Tokens.accent,
+                                 busy: location.locating && location.coordinate == nil) { locate() }
+                    .accessibilityAddTraits(location.coordinate != nil ? .isSelected : [])
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func overlayControls(wide: Bool, size: CGSize) -> some View {
+        if wide {
+            VStack {
+                HStack(alignment: .top) {
+                    ConnectionBanner(state: connection.state)
+                    Spacer()
+                    mapButtons
+                }
+                .padding(.leading, CGFloat(mapModel.insets.left))
+                .padding(.trailing, 12)
+                .padding(.top, 8)
                 Spacer()
-                GlassGroup(spacing: 8) {
-                    VStack(spacing: 8) {
-                        MapControlButton(icon: .settings, label: "지도 표시와 설정") { router.showSettings = true }
-                        MapControlButton(icon: .locate, label: "내 위치",
-                                         tint: location.coordinate == nil ? Tokens.fg : Tokens.accent,
-                                         busy: false) { locate() }
+            }
+        } else {
+            let sheetTop = currentSheetBottomSpace(size: size)
+            let roomAboveSheet = size.height - sheetTop
+            let showControls = roomAboveSheet >= 112
+
+            ZStack {
+                // Connection banner stays near top-left
+                VStack {
+                    HStack {
+                        ConnectionBanner(state: connection.state)
+                        Spacer()
                     }
+                    .padding(.horizontal, 12)
+                    .padding(.top, 8)
+                    Spacer()
+                }
+
+                // Floating map controls ride 12 pt above the sheet top and never overlap it.
+                VStack {
+                    Spacer()
+                    HStack {
+                        Spacer()
+                        mapButtons
+                            .opacity(showControls ? 1 : 0)
+                            .allowsHitTesting(showControls)
+                            .accessibilityHidden(!showControls)
+                    }
+                    .padding(.trailing, 12)
+                    .padding(.bottom, sheetTop + 12)
                 }
             }
-            .padding(.horizontal, 12).padding(.top, 8)
-            Spacer()
         }
     }
 
@@ -138,41 +305,53 @@ struct RootView: View {
     @ViewBuilder
     private func followChip(wide: Bool, size: CGSize) -> some View {
         if mapModel.followDragged, let id = mapModel.followedId, let b = mapModel.route?.buses.first(where: { $0.id == id }) {
-            VStack {
-                Spacer()
-                Button { mapModel.followDragged = false } label: {
-                    Text("다시 따라가기 · \(b.routeNo) \(b.label)")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Tokens.fg)
-                        .padding(.horizontal, 16).frame(minHeight: Tokens.touch)
-                        .glassSurface(cornerRadius: Tokens.touch / 2, interactive: true)
+            let sheetTop = currentSheetBottomSpace(size: size)
+            let roomAboveSheet = size.height - sheetTop
+            if wide || roomAboveSheet >= 64 {
+                VStack {
+                    Spacer()
+                    Button { mapModel.followDragged = false } label: {
+                        Text("다시 따라가기 · \(b.routeNo) \(b.label)")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(Tokens.fg)
+                            .lineLimit(1)
+                            .padding(.horizontal, 16).frame(minHeight: Tokens.touch)
+                            .glassSurface(cornerRadius: Tokens.touch / 2, interactive: true)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, wide ? 12 : 68)
+                    .padding(.bottom, wide ? 12 : sheetTop + 12)
                 }
-                .buttonStyle(.plain)
-                .padding(.bottom, wide ? 12 : snap.height(in: size.height) + 24)
+                .frame(maxWidth: .infinity)
+                .padding(.leading, wide ? CGFloat(mapModel.insets.left) : 0)
             }
-            .frame(maxWidth: .infinity)
-            .padding(.leading, wide ? CGFloat(mapModel.insets.left) : 0)
         }
     }
 
     @ViewBuilder
     private func overlayNotice(wide: Bool) -> some View {
         VStack {
-            if let n = router.notice {
-                NoticePill(text: n)
-                    .transition(.opacity)
-                    .padding(.top, 8)
+            if let notice = activeNotice {
+                NoticeBar(notice: notice) { action in
+                    handleNoticeAction(notice, action: action)
+                }
+                .transition(.opacity)
+                .padding(.top, 8)
+                .padding(.horizontal, 12)
             }
             Spacer()
         }
         .frame(maxWidth: .infinity)
-        .allowsHitTesting(false)
-        .animation(.easeOut(duration: 0.2), value: router.notice)
+        .padding(.leading, wide ? CGFloat(mapModel.insets.left) : 0)
+        .allowsHitTesting(!(activeNotice?.actions.isEmpty ?? true))
+        .animation(.easeOut(duration: 0.2), value: activeNotice)
     }
 
+    @MainActor
     private func locate() {
         if let c = location.coordinate {
             router.focusMap(lat: c.latitude, lng: c.longitude, zoom: 16)
+            home.send(.backToMe)
         } else if location.denied {
             router.toast("위치 권한이 꺼져 있어요. 설정에서 켜 주세요")
         } else {
@@ -202,10 +381,17 @@ struct RootView: View {
             .padding(.top, 12)
             .frame(maxHeight: size.height, alignment: .bottom)
         } else {
-            BottomSheet(snap: $snap, snaps: phoneSnaps, container: size.height) { phoneContent }
-                .frame(maxWidth: Tokens.phoneMax * 1.4)
-                .padding(.horizontal, 8).padding(.bottom, 8)
-                .frame(maxWidth: .infinity)
+            BottomSheet(snap: $snap, snaps: phoneSnaps, container: size.height,
+                        onHeightChange: { height, dragging in
+                            liveSheetHeight = height
+                            sheetDragging = dragging
+                        }) {
+                phoneContent
+            }
+            .frame(maxWidth: Tokens.phoneMax * 1.4)
+            .padding(.horizontal, 8)
+            .padding(.bottom, 8)
+            .frame(maxWidth: .infinity)
         }
     }
 

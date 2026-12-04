@@ -16,7 +16,16 @@ import net.hanggok.dgbus.LiveTarget
 import net.hanggok.dgbus.Region
 import net.hanggok.dgbus.RouteSpec
 import net.hanggok.dgbus.api.DgbusApi
+import net.hanggok.dgbus.model.LatLng
+import net.hanggok.dgbus.model.RouteInfo
+import net.hanggok.dgbus.model.RoutesTripsResponse
+import net.hanggok.dgbus.model.StopArrival
+import net.hanggok.dgbus.model.Vehicle
 import net.hanggok.dgbus.model.toLiveSnapshot
+import kotlin.math.ceil
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.time.Clock
 
 /**
  * One route: live vehicles per branch plus the stop list.
@@ -34,6 +43,10 @@ class RouteStore internal constructor(
     private val api: DgbusApi,
     private val scope: CoroutineScope,
     private val routeNoHint: String? = null,
+    private val favorites: FavoritesStore? = null,
+    private val settings: SettingsStore? = null,
+    private val catalog: StopCatalogCache? = null,
+    private val clock: Clock = Clock.System,
 ) : AutoCloseable {
     private val ids = routeId.split(',').map { it.trim() }.filter { it.isNotEmpty() }
     private val _state = MutableStateFlow(RouteUiState(routeId = routeId))
@@ -44,8 +57,32 @@ class RouteStore internal constructor(
     private val intent = MutableStateFlow(Intent())
     private val infoJob = MutableStateFlow<Job?>(null)
     private val infoLoaded = MutableStateFlow(false)
-    /** routeId -> direction -> stops of that branch's own list (vehicle `seq` refers to these). */
-    private val branchStops = MutableStateFlow<Map<String, Map<String, List<RouteStopUi>>>>(emptyMap())
+    /** Everything the screen derives its lists from besides the live frame. */
+    private data class Inputs(
+        val infos: List<BranchInfo> = emptyList(),
+        val raw: List<RouteInfo> = emptyList(),
+        val dir: String? = null,
+        val autoDirDone: Boolean = false,
+        val branchAll: Boolean = true,
+        val listBranchId: String? = null,
+        val forkOpen: Set<String> = emptySet(),
+        val me: LatLng? = null,
+        val trips: RoutesTripsResponse? = null,
+        val rep: RepChoice? = null,
+        val followSynced: String? = null,
+        val near: NearCache? = null,
+    )
+
+    /** Arrivals of the stop near me, fetched at most every 20 s (failures wait too). */
+    private class NearCache(val bsId: String, val at: Long, val pending: Boolean, val arrivals: List<StopArrival>)
+
+    private val inputs = MutableStateFlow(Inputs())
+    private val _ride = MutableStateFlow<String?>(null)
+    /** Vehicle the user rides (set by [startRide]); null = none. */
+    val rideVehicle: StateFlow<String?> = _ride.asStateFlow()
+    private val rideTarget = MutableStateFlow<String?>(null)
+    private val tripsJob = MutableStateFlow<Job?>(null)
+    private val tripsFor = MutableStateFlow<String?>(null)
     /** routeId -> official type and short label from the route search. */
     private val branchMeta = MutableStateFlow<Map<String, BranchMeta>>(emptyMap())
     private val metaJob = MutableStateFlow<Job?>(null)
@@ -65,6 +102,7 @@ class RouteStore internal constructor(
         binding.sync()
         loadInfo()
         loadMeta()
+        loadTrips()
     }
 
     fun stop() {
@@ -72,30 +110,62 @@ class RouteStore internal constructor(
         binding.sync()
         infoJob.getAndUpdate { null }?.cancel()
         metaJob.getAndUpdate { null }?.cancel()
+        tripsJob.getAndUpdate { null }?.cancel()
     }
 
     /** Same as [stop]. */
     override fun close() = stop()
 
-    /** Marks the stops behind this vehicle as passed (`RouteStopUi.passed`); null clears it. */
+    /**
+     * Marks the stops behind this vehicle as passed (`RouteStopUi.passed`); null clears it. Also switches the
+     * shown direction and the list branch to the vehicle's own, as soon as the vehicle is known.
+     */
     fun follow(vehicleId: String?) {
-        _state.update { derive(it.copy(followedId = vehicleId)) }
+        refresh { it.copy(followedId = vehicleId) }
     }
 
-    /** Switch the shown direction. STUB. */
-    fun setDir(dir: String) {}
+    /** Switch the shown direction (ignored on a circular route, which has one). */
+    fun setDir(dir: String) {
+        inputs.update { it.copy(dir = dir) }
+        refresh()
+    }
 
-    /** Show one branch (routeId) in the list/map; null = 전체 노선. STUB. */
-    fun setBranch(routeId: String?) {}
+    /** Show one branch (routeId) in the list; null = 전체 노선. */
+    fun setBranch(routeId: String?) {
+        inputs.update { if (routeId == null) it.copy(branchAll = true) else it.copy(branchAll = false, listBranchId = routeId) }
+        refresh()
+    }
 
-    /** Open/close a fork row of the merged list. STUB. */
-    fun toggleFork(key: String) {}
+    /** Open/close a fork row of the merged list ([RouteListRowUi.ForkHead.key]). */
+    fun toggleFork(key: String) {
+        inputs.update { it.copy(forkOpen = if (key in it.forkOpen) it.forkOpen - key else it.forkOpen + key) }
+        refresh()
+    }
 
-    /** Own position for near-me rows and the near pin. STUB. */
-    fun updateMe(lat: Double?, lng: Double?) {}
+    /** Own position for near-me rows and the near pin; null clears it. */
+    fun updateMe(lat: Double?, lng: Double?) {
+        inputs.update { it.copy(me = if (lat != null && lng != null) LatLng(lat, lng) else null) }
+        refresh()
+    }
 
-    /** Mark [vehicleId] as the ride vehicle. STUB. */
-    fun startRide(vehicleId: String) {}
+    /** Mark [vehicleId] as the ride vehicle (the list dims the stops behind it, the follow bar shows 탑승 중). */
+    fun startRide(vehicleId: String) {
+        _ride.value = vehicleId
+        refresh()
+    }
+
+    /** Ends the ride mark set by [startRide]. */
+    fun endRide() {
+        _ride.value = null
+        rideTarget.value = null
+        refresh()
+    }
+
+    /** The stop the rider chose to get off at: its row gets `rideTarget`. */
+    fun setRideTarget(bsId: String?) {
+        rideTarget.value = bsId
+        refresh()
+    }
 
     /** Watches only the branch with this `routeTCd`; null watches all of them. */
     fun selectBranch(routeTCd: String?) {
@@ -106,6 +176,12 @@ class RouteStore internal constructor(
 
     private fun target(routeTCd: String?) = LiveTarget.Routes(ids.map { RouteSpec(it, routeTCd) })
 
+    /** Applies [change] to the state and fills everything derived; then makes sure the near-me arrivals are fetched. */
+    private fun refresh(change: (RouteUiState) -> RouteUiState = { it }) {
+        _state.update { derive(change(it)) }
+        ensureNearArrivals()
+    }
+
     private fun loadInfo() {
         if (infoLoaded.value) return
         val running = infoJob.value
@@ -113,12 +189,15 @@ class RouteStore internal constructor(
         val job = scope.launch(start = CoroutineStart.LAZY) {
             // One request per id; stops of branches with the same direction key are concatenated.
             val merged = LinkedHashMap<String, List<RouteStopUi>>()
-            val own = LinkedHashMap<String, Map<String, List<RouteStopUi>>>()
+            val loaded = mutableListOf<BranchInfo>()
+            val raw = mutableListOf<RouteInfo>()
             var failure: String? = null
             for (id in ids) {
                 try {
                     val info = api.routeInfo(id)
-                    own[id] = info.stops.mapValues { (_, list) -> list.map { it.toUi() } }
+                    val own = info.stops.mapValues { (_, list) -> list.map { it.toUi() } }
+                    loaded += BranchInfo(id, own, info.lines, info.roundTrip != null)
+                    raw += info
                     for ((dir, stops) in info.stops) {
                         if (dir !in merged) merged[dir] = stops.map { it.toUi() }
                     }
@@ -129,8 +208,8 @@ class RouteStore internal constructor(
                 }
             }
             infoLoaded.value = failure == null
-            branchStops.value = own
-            _state.update { derive(it.copy(stops = merged, infoError = failure)) }
+            inputs.update { it.copy(infos = loaded, raw = raw, rep = null) }
+            refresh { it.copy(stops = merged, infoError = failure?.let { f -> "노선 정보 조회 실패: $f" }) }
         }
         if (infoJob.compareAndSet(running, job)) job.start() else job.cancel()
     }
@@ -139,19 +218,36 @@ class RouteStore internal constructor(
         val snap = obj.toLiveSnapshot()
         if (routeNoSeen.value == null) {
             routeNoSeen.value = snap.vehicles.firstNotNullOfOrNull { it.routeNo?.takeIf { n -> n.isNotBlank() } }
-            if (routeNoSeen.value != null) loadMeta()
+            if (routeNoSeen.value != null) { loadMeta(); loadTrips() }
         }
-        _state.update {
-            derive(
-                it.copy(
-                    mode = LiveMode.of(snap.mode),
-                    message = snap.message,
-                    branches = snap.branches.map { (id, b) -> BranchUi(id, LiveMode.of(b.mode), b.message) },
-                    vehicles = snap.vehicles.map { v -> v.toUi(intent.value.routeTCd) },
-                    updatedAt = snap.updatedAt,
-                ),
+        val vehicles = snap.vehicles.map { v -> v.toRouteUi(intent.value.routeTCd) }
+        if (vehicles.isNotEmpty()) inputs.update { inp ->
+            if (inp.autoDirDone) inp else {
+                // A route with one running direction opens on it, not on an empty one.
+                val dirs = vehicles.mapNotNull { it.moveDir }.distinct()
+                val shown = inp.dir ?: "0"
+                inp.copy(autoDirDone = true, dir = if (dirs.isNotEmpty() && shown !in dirs) dirs.first() else inp.dir)
+            }
+        }
+        refresh {
+            it.copy(
+                mode = LiveMode.of(snap.mode),
+                message = snap.message,
+                branches = snap.branches.map { (id, b) -> BranchUi(id, LiveMode.of(b.mode), b.message) },
+                vehicles = vehicles,
+                updatedAt = snap.updatedAt,
             )
         }
+    }
+
+    private fun Vehicle.toRouteUi(hint: String?): VehicleUi {
+        val ui = toUi(hint)
+        return ui.copy(
+            gpsTm = ui.gpsTm ?: chunks.lastOrNull { it.gpsTm != null }?.gpsTm ?: gpsTm,
+            dstBsNm = ui.dstBsNm ?: chunks.lastOrNull { it.dstBsNm != null }?.dstBsNm,
+            vhcNo = ui.vhcNo ?: vhcNo,
+            speedKmh = ui.speedKmh ?: chunks.lastOrNull { it.speed != null }?.speed,
+        )
     }
 
     /** Looks up the official type and label of the branches once the route number is known (route search by number). */
@@ -167,7 +263,7 @@ class RouteStore internal constructor(
                     r.routeId to BranchMeta(r.routeTCd, Regex("""^[^(]*\((.*)\)$""").find(r.routeNm.orEmpty())?.groupValues?.get(1).orEmpty())
                 }
                 metaFor.value = no
-                _state.update { derive(it) }
+                refresh()
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -177,10 +273,62 @@ class RouteStore internal constructor(
         if (metaJob.compareAndSet(running, job)) job.start() else job.cancel()
     }
 
-    /** Fills everything computed from the raw parts: branch meta, vehicle stop ids, stop flags, header values. */
+    /** Official trips of the day, first/last bus and today's service for the route number (once per number). */
+    private fun loadTrips() {
+        val no = routeNoSeen.value ?: return
+        if (tripsFor.value == no) return
+        val running = tripsJob.value
+        if (running?.isActive == true) return
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                val data = api.routesTrips(no)
+                tripsFor.value = no
+                // The counts decide the representative branch, so it is chosen again.
+                inputs.update { it.copy(trips = data, rep = null) }
+                refresh()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // cosmetic: the next start() tries again
+            }
+        }
+        if (tripsJob.compareAndSet(running, job)) job.start() else job.cancel()
+    }
+
+    /** The stop nearest to me (pin target) needs its arrivals: one fetch per stop, again after 20 s, failures wait too. */
+    private fun ensureNearArrivals() {
+        val bsId = _state.value.nearPin?.bsId ?: return
+        val now = clock.now().toEpochMilliseconds()
+        val cur = inputs.value.near
+        if (cur != null && cur.bsId == bsId && (cur.pending || now - cur.at < NEAR_TTL_MS)) return
+        val entry = NearCache(bsId, now, true, emptyList())
+        inputs.update { it.copy(near = entry) }
+        scope.launch {
+            var arrivals = emptyList<StopArrival>()
+            try {
+                arrivals = api.stopInfo(bsId).arrivals
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // the pin falls back to the bus position
+            }
+            val done = NearCache(bsId, entry.at, false, arrivals)
+            var mine = false
+            inputs.update { if (it.near === entry) { mine = true; it.copy(near = done) } else it }
+            if (mine) _state.update { derive(it) }
+        }
+    }
+
+    private fun labelsOf(s: RouteUiState): Map<String, String> = ids.associateWith { id ->
+        branchMeta.value[id]?.label?.takeIf { it.isNotEmpty() } ?: s.branches.firstOrNull { it.routeId == id }?.label.orEmpty()
+    }
+
+    /** Fills everything computed from the raw parts: branch meta, vehicle stop ids, stop flags, lists and header values. */
     private fun derive(s: RouteUiState): RouteUiState {
+        val nowMs = clock.now().toEpochMilliseconds()
         val meta = branchMeta.value
-        val own = branchStops.value
+        var inp = inputs.value
+        val own = inp.infos.associate { it.routeId to it.stops }
         val branches = s.branches.map { b ->
             val m = meta[b.routeId]
             b.copy(routeTCd = m?.routeTCd ?: b.routeTCd, label = m?.label ?: b.label, express = isExpressCode(m?.routeTCd ?: b.routeTCd))
@@ -210,9 +358,172 @@ class RouteStore internal constructor(
         val region = vehicles.firstOrNull { it.region != Region.Unknown }?.region
             ?: branches.firstNotNullOfOrNull { regionOfRouteTCd(it.routeTCd).takeIf { r -> r != Region.Unknown } }
             ?: Region.Unknown
+
+        // ---- direction, circular, tabs ----
+        val dirSet = inp.infos.flatMap { i -> i.stops.filter { it.value.isNotEmpty() }.keys }.toSortedSet()
+        val circular = dirSet.size == 1
+        // Following a vehicle moves the list to its direction and branch (once per followed vehicle).
+        if (s.followedId == null) {
+            if (inp.followSynced != null) inp = inp.copy(followSynced = null)
+        } else if (inp.followSynced != s.followedId && followed != null) {
+            var n = inp.copy(followSynced = followed.id)
+            if (!circular && followed.moveDir != null) n = n.copy(dir = followed.moveDir)
+            if (inp.infos.size >= 2 && inp.infos.any { it.routeId == followed.routeId } && followed.routeId != inp.listBranchId) n = n.copy(listBranchId = followed.routeId)
+            inp = n
+        }
+        val dir: String? = when {
+            circular -> dirSet.first()
+            inp.dir != null -> inp.dir
+            dirSet.isEmpty() -> null
+            "0" in dirSet -> "0"
+            else -> dirSet.first()
+        }
+        val labels = labelsOf(s.copy(branches = branches))
+        val rideId = _ride.value
+        val effFollow = rideId ?: s.followedId
+        val tcd = intent.value.routeTCd ?: branches.firstOrNull()?.routeTCd ?: ids.firstNotNullOfOrNull { meta[it]?.routeTCd } ?: vehicles.firstOrNull()?.routeTCd
+        val dirTabs = if (circular) emptyList() else dirSet.map { d ->
+            val dest = inp.infos.firstNotNullOfOrNull { i -> i.stops[d]?.lastOrNull()?.name }.orEmpty()
+            DirTabUi(d, if (dest.isNotEmpty()) shortStop(dest) + " 방면" else if (d == "0") "정방향" else "역방향", vehicles.count { it.moveDir == d })
+        }
+
+        // ---- the list ----
+        val res = buildRouteList(
+            RouteListInput(
+                dir = dir, circular = circular, infos = inp.infos, labels = labels, branchCount = ids.size, vehicles = vehicles,
+                branchAll = inp.branchAll, listBranchId = inp.listBranchId, forkOpen = inp.forkOpen, followedId = effFollow,
+                rideTargetBsId = rideTarget.value, me = inp.me, tripCounts = inp.trips?.trips.orEmpty(), rep = inp.rep, nowMs = nowMs,
+            ),
+        )
+        if (res.listBranchId != inp.listBranchId || res.rep != inp.rep) inp = inp.copy(listBranchId = res.listBranchId, rep = res.rep)
+        if (inp != inputs.value) inputs.value = inp
+
+        // ---- header ----
+        val minAge = vehicles.filter { it.basis != PositionBasis.StopLevel }.mapNotNull { gpsAgeSec(it.gpsTm, nowMs) }.minOrNull()
+        val (statusText, statusStale) = routeStatus(s.mode, minAge)
+        val lines = LinkedHashMap<String, MutableList<List<LatLng>>>()
+        val seenLines = HashSet<String>()
+        for (info in inp.infos) for ((d, parts) in info.lines) for (part in parts) {
+            if (part.isEmpty()) continue
+            if (!seenLines.add("$d|${part.size}|${part.first()}|${part.last()}")) continue
+            lines.getOrPut(d) { mutableListOf() } += part
+        }
+        val multi = inp.infos.size > 1
+        val closed = routeClosedText(inp.trips?.today)
+        val pick = inp.trips?.service.orEmpty().let { all ->
+            if (!inp.branchAll && multi) all.filter { it.title == labels[res.listBranchId] && it.title != null } else all
+        }
+        val shownList = res.stops
+        val near = res.near
+        val nearOk = near != null && near.d <= 600
+
+        val layers = settings?.layers?.value
+        val gap = if (layers?.strip == true && shownList.isNotEmpty()) {
+            val last = max(1, shownList.size - 1)
+            GapStripUi(
+                shownList.first().name, shownList.last().name,
+                res.mine.mapNotNull { v -> busIndex(v, shownList)?.let { p -> max(0.0, min(100.0, p / last * 100)) / 100 } },
+                if (nearOk) near!!.i.toDouble() / last else null,
+            )
+        } else null
+
+        val pin = if (nearOk && shownList.isNotEmpty()) nearPinOf(shownList, near!!, res.mine, inp, dir, labels, nowMs) else null
+        val followBar = followBarOf(vehicles, effFollow, rideId, no, inp, circular, dirSet, labels, nowMs, layers)
+
         return s.copy(
             branches = branches, vehicles = vehicles, stops = stops, routeNo = no, region = region,
             express = branches.any { it.express } || (branches.isEmpty() && vehicles.any { it.express }),
+            lines = lines,
+            subtitle = routeSubtitle(inp.raw, no, tcd),
+            typeLabel = routeTypeLabel(no, tcd),
+            circular = circular,
+            statusText = statusText,
+            statusStale = statusStale,
+            rows = res.rows,
+            dir = dir,
+            dirTabs = dirTabs,
+            serviceLine = if (closed.isNotEmpty()) "" else serviceLineText(pick),
+            closedLine = closed,
+            repNote = res.repNote,
+            nearPin = pin,
+            gapStrip = gap,
+            follow = followBar,
+            branchAll = inp.branchAll,
+            listBranchId = if (inp.branchAll) null else res.listBranchId,
+        )
+    }
+
+    private fun nearPinOf(
+        shown: List<RouteStopUi>, near: NearStop, mine: List<VehicleUi>, inp: Inputs, dir: String?,
+        labels: Map<String, String>, nowMs: Long,
+    ): NearPinUi {
+        val target = shown[near.i]
+        class Incoming(val v: VehicleUi, val n: Int)
+        val incoming = mine.mapNotNull { v ->
+            val p = busIndex(v, shown)
+            if (p == null || p > near.i) null else Incoming(v, ceil(near.i - p).toInt())
+        }.sortedBy { it.n }
+        val cache = inp.near?.takeIf { it.bsId == target.bsId }
+        val arrivals = cache?.arrivals.orEmpty().filter { a ->
+            a.routeId in ids && a.moveDir == dir && (inp.branchAll || a.routeId == inp.listBranchId) && !Arrivals.isServiceEnded(a, nowMs)
+        }.sortedWith { a, b ->
+            val pre = (if (Arrivals.isPreDeparture(a, nowMs)) 1 else 0) - (if (Arrivals.isPreDeparture(b, nowMs)) 1 else 0)
+            if (pre != 0) pre else (a.arrTime ?: 1_000_000_000) - (b.arrTime ?: 1_000_000_000)
+        }
+        val arrival = arrivals.firstOrNull()
+        val first = incoming.firstOrNull()
+        val vno = if (arrival != null) arrival.vhcNo2.orEmpty() else first?.v?.plate.orEmpty()
+        val n = arrival?.bsGap ?: first?.n
+        val pre = arrival != null && Arrivals.isPreDeparture(arrival, nowMs)
+        val status = if (pre) "기점 출발 예정" else if (n != null) (if (n == 0) "정차 중" else "${n}정거장 전") else "도착 정보 없음"
+        val eta = when {
+            arrival != null -> Arrivals.etaText(arrival, nowMs)
+            first != null && first.n == 0 -> "정차 중"
+            first != null && first.n == 1 -> "곧 도착"
+            else -> "—"
+        }
+        return NearPinUi(
+            label = "내 근처 " + fmtDistText(near.d), stopName = target.name,
+            meta = (if (vno.isNotEmpty()) "$vno · " else "") + status, eta = eta, pre = pre, bsId = target.bsId.orEmpty(),
+        )
+    }
+
+    private fun followBarOf(
+        vehicles: List<VehicleUi>, id: String?, rideId: String?, routeNo: String, inp: Inputs, circular: Boolean,
+        dirSet: Set<String>, labels: Map<String, String>, nowMs: Long, layers: MapLayers?,
+    ): FollowBarUi? {
+        val v = vehicles.firstOrNull { it.id == id } ?: return null
+        val vno = v.plate
+        val vehOn = layers?.vehType == true
+        val title = if (rideId != null) "탑승 중" + (if (vno.isNotEmpty()) " · $vno" else "")
+        else (if (vno.isNotEmpty()) "$vno " else "") + "따라가는 중"
+        var (status, stale) = vehicleStatus(v, nowMs)
+        val type = if (vehOn) vehTypeText(v.lowFloor) else if (v.lowFloor == true) "저상" else ""
+        if (type.isNotEmpty() && !vehOn) status += " · $type"
+        val model = if (vehOn) vehModelText(v.modelYear, v.model) else ""
+        val vehLine = if (vehOn) listOf(type, model).filter { it.isNotEmpty() }.joinToString(" · ").ifEmpty { null } else null
+        // The followed bus's own branch and direction list.
+        val info = inp.infos.firstOrNull { it.routeId == v.routeId } ?: if (inp.infos.size == 1) inp.infos[0] else null
+        val list = info?.let { it.stops[v.moveDir.orEmpty()] ?: if (circular) it.stops[dirSet.firstOrNull().orEmpty()] else null }?.takeIf { it.isNotEmpty() }
+        val parts = mutableListOf<String>()
+        if (list != null) parts += list.last().name + " 방면" else v.dirLabel?.takeIf { it.isNotEmpty() }?.let { parts += it }
+        if (ids.size >= 2) labels[v.routeId]?.takeIf { it.isNotEmpty() }?.let { parts += it.replace('-', '\u2011') }
+        if (list == null && inp.me != null && v.lat != null && v.lng != null) parts += "내 위치에서 " + fmtDistText(distM(inp.me.lat, inp.me.lng, v.lat, v.lng))
+        val detail = (v.dstBsNm?.takeIf { it.isNotEmpty() }?.let { "다음 $it" + (if (parts.isNotEmpty()) " · " else "") }.orEmpty()) + parts.joinToString(" · ")
+        var toMe: String? = null
+        if (list != null && inp.me != null) {
+            var best: NearStop? = null
+            list.forEachIndexed { i, s ->
+                val d = distM(inp.me.lat, inp.me.lng, s.lat, s.lng)
+                if (best == null || d < best!!.d) best = NearStop(i, d)
+            }
+            val near = best
+            if (near != null && near.d <= 600) toMeText(v, list, near)?.let { toMe = list[near.i].name + " · " + it.replace("내 근처 정류장", "내 근처") }
+        }
+        val rideOff = layers != null && !layers.detect && !layers.rideAlert
+        return FollowBarUi(
+            routeNo = routeNo.ifEmpty { v.routeNo }, title = title, status = status, stale = stale,
+            detail = detail, toMe = toMe, vehLine = vehLine, canRide = list != null && rideId == null && !rideOff,
         )
     }
 
@@ -222,5 +533,9 @@ class RouteStore internal constructor(
             if (it.mode != LiveMode.Starting || it.updatedAt != null) it
             else it.copy(mode = LiveMode.Error, message = e.message ?: "error")
         }
+    }
+
+    private companion object {
+        const val NEAR_TTL_MS = 20_000L
     }
 }

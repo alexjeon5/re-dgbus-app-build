@@ -20,6 +20,10 @@ struct MapBus: Equatable, Identifiable {
     let dimmed: Bool
     /// Fix older than 10 s: opacity .45.
     var stale = false
+    /// Speed in km/h for stopped-ring detection (web `stopped.js`).
+    var speedKmh: Double? = nil
+    /// Distance in metres for cluster leader priority and popover ordering.
+    var distM: Int? = nil
 }
 
 enum MapBusStyle { case disc, pill }
@@ -42,6 +46,8 @@ struct RouteScene: Equatable {
     var stops: [MapStopInput] = []
     var activeDir: String?
     var lines: [MapLine] = []
+    var followedId: String? = nil
+    var express: Bool = false
 }
 
 struct MapFit: Equatable {
@@ -59,9 +65,20 @@ final class MapSceneModel: ObservableObject {
     @Published var followedId: String?
     /// The user dragged the map while a bus was followed.
     @Published var followDragged = false
+    /// The user has manually panned or zoomed the map (guards initial start-position auto-centring).
+    @Published var userPanned = false
+    /// Highlighted ride alighting target stop.
+    @Published var rideTargetBsId: String?
+    /// Highlighted nearest stop on the open route.
+    @Published var nearPinBsId: String?
+    /// Highlighted stop from list hover/selection.
+    @Published var hoverBsId: String?
+    /// Per-frame vehicle replay engine (route motion when a route is open, home motion otherwise).
+    @Published var motion: MotionProviding?
 
     var onBusTap: (MapBus) -> Void = { _ in }
     var onStopTap: (String) -> Void = { _ in }
+    var onClusterTap: ([MapBus]) -> Void = { _ in }
     /// Set by the open route screen: follow / unfollow a bus by id.
     var follow: ((String) -> Void)?
 
@@ -96,7 +113,7 @@ enum SceneBuilder {
             return MapBus(id: v.id, routeId: v.routeId, routeNo: v.routeNo, label: label(v), lat: lat, lng: lng, heading: v.heading,
                           region: v.region, express: v.express, stopLevel: v.stopLevel,
                           highlighted: v.id == followed, dimmed: other && v.id != followed,
-                          stale: fresh != .live)
+                          stale: fresh != .live, speedKmh: v.speedKmh, distM: v.distM)
         }
     }
 
@@ -104,14 +121,20 @@ enum SceneBuilder {
 
     /// Web `freshness`: `gpsTm` "HHMMSS" KST, <= 10 s live, <= 30 s delayed, older lost. Stop-level fixes have no age.
     static func freshness(_ v: VehiclePos, now: Date = Date()) -> Fresh {
-        if v.stopLevel { return .live }
-        guard let t = v.gpsTm, t.count == 6, let n = Int(t) else { return .live }
-        let fix = (n / 10000) * 3600 + ((n / 100) % 100) * 60 + n % 100
-        let kst = Int(now.timeIntervalSince1970) + 9 * 3600
-        var age = (kst % 86400) - fix
-        if age < -43200 { age += 86400 }
-        if age <= 10 { return .live }
-        return age <= 30 ? .delayed : .lost
+        if v.stopLevel || v.freshness == .stopLevel { return .live }
+        if let t = v.gpsTm, t.count == 6, let n = Int(t) {
+            let fix = (n / 10000) * 3600 + ((n / 100) % 100) * 60 + n % 100
+            let kst = Int(now.timeIntervalSince1970) + 9 * 3600
+            var age = (kst % 86400) - fix
+            if age < -43200 { age += 86400 }
+            if age <= 10 { return .live }
+            return age <= 30 ? .delayed : .lost
+        }
+        switch v.freshness {
+        case .live, .stopLevel: return .live
+        case .delayed: return .delayed
+        case .lost: return .lost
+        }
     }
 
     /// Chaikin corner cutting (web `smooth.js`): endpoints preserved, at most 4000 points.

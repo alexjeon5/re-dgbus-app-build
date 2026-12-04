@@ -16,9 +16,10 @@ import net.hanggok.dgbus.model.CatalogStop
 import net.hanggok.dgbus.model.RouteSummary
 
 /**
- * Route and stop search. [query] is debounced by 300 ms; a newer query cancels the one in
+ * Route and stop search. [query] is debounced by 150 ms; a newer query cancels the one in
  * flight, a blank one clears the result at once. Routes and stops are requested in parallel;
  * when only one of them fails the other still shows and [SearchUiState.error] is set.
+ * Auto (autocomplete) results keep at most [AUTO_ROUTE_MAX] route numbers (all their branches) and [AUTO_STOP_MAX] stops.
  */
 class SearchStore internal constructor(
     private val api: DgbusApi,
@@ -29,13 +30,8 @@ class SearchStore internal constructor(
     val state: StateFlow<SearchUiState> = _state.asStateFlow()
     private var job: Job? = null
 
-    /** [auto] = autocomplete mode: nothing opens by itself. STUB: same as the old behaviour. */
-    fun query(text: String, auto: Boolean) = query(text)
-
-    /** Submit rules of the web search (exact number opens all branches, single stop opens it). STUB. */
-    fun submit(text: String): SearchAction = SearchAction.Results
-
-    fun query(text: String) {
+    /** [auto] = autocomplete mode: nothing opens by itself, the result is cut to a few numbers/stops. */
+    fun query(text: String, auto: Boolean) {
         job?.cancel()
         val q = text.trim()
         if (q.isEmpty()) {
@@ -46,22 +42,65 @@ class SearchStore internal constructor(
         _state.value = _state.value.copy(query = q, searching = true, error = null)
         job = scope.launch {
             delay(debounceMs)
-            val (routes, stops) = coroutineScope {
-                val r = async { runCatching { api.routesSearch(q).routes } }
-                val s = async { runCatching { api.stopsSearch(q).stops } }
-                r.await() to s.await()
-            }
-            routes.exceptionOrNull()?.let { if (it is CancellationException) throw it }
-            stops.exceptionOrNull()?.let { if (it is CancellationException) throw it }
-            val failure = routes.exceptionOrNull() ?: stops.exceptionOrNull()
-            _state.value = SearchUiState(
-                query = q,
-                searching = false,
-                routes = routes.getOrNull().orEmpty().map { it.toHit() },
-                stops = stops.getOrNull().orEmpty().map { it.toHit() },
-                error = failure?.let { it.message ?: "error" },
-            )
+            _state.value = fetch(q, auto)
         }
+    }
+
+    fun query(text: String) = query(text, auto = false)
+
+    /**
+     * Submit rules of the web search from the result already shown for [text]: an exact route number or a single
+     * route number without stops opens all its branches, a single stop without routes opens it, else [SearchAction.Results].
+     * When no finished result for [text] is there yet, a full search starts and the answer is Results; use [submitNow] to wait for it.
+     */
+    fun submit(text: String): SearchAction {
+        val q = text.trim()
+        val s = _state.value
+        if (q.isEmpty() || s.query != q || s.searching) {
+            query(q, auto = false)
+            return SearchAction.Results
+        }
+        return decideSubmit(q, s.routes, s.stops)
+    }
+
+    /** Searches [text] at once (no debounce, full result) and applies the submit rules to it. */
+    suspend fun submitNow(text: String): SearchAction {
+        val q = text.trim()
+        job?.cancel()
+        job = null
+        if (q.isEmpty()) {
+            _state.value = SearchUiState()
+            return SearchAction.Results
+        }
+        _state.value = _state.value.copy(query = q, searching = true, error = null)
+        val result = fetch(q, auto = false)
+        _state.value = result
+        return decideSubmit(q, result.routes, result.stops)
+    }
+
+    private suspend fun fetch(q: String, auto: Boolean): SearchUiState {
+        val (routes, stops) = coroutineScope {
+            val r = async { runCatching { api.routesSearch(q).routes } }
+            val s = async { runCatching { api.stopsSearch(q).stops } }
+            r.await() to s.await()
+        }
+        routes.exceptionOrNull()?.let { if (it is CancellationException) throw it }
+        stops.exceptionOrNull()?.let { if (it is CancellationException) throw it }
+        val failure = routes.exceptionOrNull() ?: stops.exceptionOrNull()
+        var routeHits = routes.getOrNull().orEmpty().map { it.toHit() }
+        var stopHits = stops.getOrNull().orEmpty().map { it.toHit() }
+        if (auto) {
+            val numbers = routeHits.map { it.title }.distinct().take(AUTO_ROUTE_MAX).toSet()
+            routeHits = routeHits.filter { it.title in numbers }
+            stopHits = stopHits.take(AUTO_STOP_MAX)
+        }
+        return SearchUiState(
+            query = q,
+            searching = false,
+            routes = routeHits,
+            stops = stopHits,
+            error = failure?.let { it.message ?: "error" },
+        )
     }
 
     /** Cancels the search in flight; the last result stays. */
@@ -71,15 +110,30 @@ class SearchStore internal constructor(
         _state.value = _state.value.copy(searching = false)
     }
 
-    private fun RouteSummary.toHit() = SearchHit(
-        kind = SearchKind.Route,
-        id = routeId,
-        title = routeNo ?: routeNm.orEmpty(),
-        subtitle = listOfNotNull(stNm, edNm).filter { it.isNotBlank() }.joinToString(" ↔ ").ifEmpty { null },
-        routeTCd = routeTCd,
-        express = isExpressCode(routeTCd),
-        region = regionOfRouteTCd(routeTCd),
-    )
+    private fun RouteSummary.toHit(): SearchHit {
+        val no = routeNo ?: routeNm.orEmpty()
+        val branch = branchLabelOf(routeNm)
+        val round = roundTrip != null
+        val ends = when {
+            round && !stNm.isNullOrBlank() -> "$stNm 왕복"
+            !stNm.isNullOrBlank() && !edNm.isNullOrBlank() -> if (stNm == edNm) "$stNm 순환" else "$stNm ↔ $edNm"
+            else -> branch
+        }
+        return SearchHit(
+            kind = SearchKind.Route,
+            id = routeId,
+            title = no,
+            subtitle = ends.ifEmpty { null },
+            routeTCd = routeTCd,
+            express = isExpressCode(routeTCd),
+            region = regionOfRouteTCd(routeTCd),
+            branchLabel = branch,
+            roundTrip = round,
+            startName = stNm?.ifBlank { null },
+            endName = edNm?.ifBlank { null },
+            typeLabel = routeTypeLabel(no, routeTCd),
+        )
+    }
 
     private fun CatalogStop.toHit() = SearchHit(
         kind = SearchKind.Stop,
@@ -91,11 +145,36 @@ class SearchStore internal constructor(
         region = Region.Unknown,
         lat = lat.takeIf { it != 0.0 || lng != 0.0 },
         lng = lng.takeIf { lat != 0.0 || it != 0.0 },
+        wincId = wincId.ifBlank { null },
+        routesText = routes.ifBlank { null },
     )
 
     private companion object {
-        const val DEBOUNCE_MS = 300L
+        const val DEBOUNCE_MS = 150L
     }
+}
+
+const val AUTO_ROUTE_MAX = 6
+const val AUTO_STOP_MAX = 8
+
+/** Branches of one route number, in result order. */
+data class RouteGroup(val routeNo: String, val branches: List<SearchHit>)
+
+/** Web `groupRoutes`: route hits grouped by route number, first appearance first. */
+fun groupByRouteNo(routes: List<SearchHit>): List<RouteGroup> =
+    routes.groupBy { it.title }.map { (no, hits) -> RouteGroup(no, hits) }
+
+/** Short branch text from the parentheses of `routeNm` ("401(덕곡방면)" gives "덕곡방면"), else empty. */
+internal fun branchLabelOf(routeNm: String?): String =
+    Regex("^[^(]*\\((.*)\\)$").find(routeNm.orEmpty())?.groupValues?.get(1).orEmpty()
+
+internal fun decideSubmit(q: String, routes: List<SearchHit>, stops: List<SearchHit>): SearchAction {
+    val groups = groupByRouteNo(routes)
+    val exact = groups.firstOrNull { it.routeNo == q.trim() }?.branches
+        ?: if (groups.size == 1 && stops.isEmpty()) routes else null
+    if (exact != null) return SearchAction.OpenRoute(exact)
+    if (routes.isEmpty() && stops.size == 1) return SearchAction.OpenStop(stops[0])
+    return SearchAction.Results
 }
 
 sealed interface SearchAction {

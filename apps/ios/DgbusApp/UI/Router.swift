@@ -68,15 +68,33 @@ final class Router: ObservableObject {
         return nil
     }
 
-    /// dgbus://route/<id>, dgbus://stop/<bsId> (widget and Live Activity taps).
+    /// dgbus://route/<id or routeNo>, dgbus://stop/<bsId> (widget, Live Activity, and deep links).
     func open(url: URL) {
         guard url.scheme == "dgbus", let host = url.host else { return }
-        let id = url.lastPathComponent
+        let id = url.lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !id.isEmpty, id != "/" else { return }
         switch host {
-        case "route": push(.route(id))
-        case "stop": push(.stop(id))
-        default: break
+        case "route":
+            let queryRouteNo = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?.first(where: { $0.name == "routeNo" })?.value?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if let queryRouteNo, !queryRouteNo.isEmpty {
+                push(.route(id, routeNo: queryRouteNo))
+            } else if Self.looksLikeRouteId(id) {
+                push(.route(id, routeNo: nil))
+            } else {
+                push(.route(id, routeNo: id))
+            }
+        case "stop":
+            push(.stop(id))
+        default:
+            break
         }
+    }
+
+    private static func looksLikeRouteId(_ s: String) -> Bool {
+        let parts = s.split(separator: ",")
+        guard !parts.isEmpty else { return false }
+        return parts.allSatisfy { $0.count >= 8 && $0.allSatisfy(\.isNumber) }
     }
 }

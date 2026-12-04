@@ -1,5 +1,7 @@
 package net.hanggok.dgbus.map
 
+import kotlin.math.pow
+
 /** Pixel insets of the part of the map covered by panels/sheets. */
 data class MapInsets(val top: Double = 0.0, val right: Double = 0.0, val bottom: Double = 0.0, val left: Double = 0.0)
 
@@ -21,18 +23,41 @@ object MapDefaults {
 }
 
 object MapMath {
-    /** Drops an axis whose remaining size would be < 120 px (web `mapInsets`). STUB. */
-    fun effectiveInsets(raw: MapInsets, viewW: Double, viewH: Double): MapInsets = raw
+    private const val MIN_VISIBLE_PX = 120.0
+    private const val EQUATOR_M_PER_DEG = 111319.49
 
-    /** Web `visibleArea()`: centre of the uncovered rect, radius = half-diagonal. STUB. */
-    fun visibleArea(centerLat: Double, centerLng: Double, viewW: Double, viewH: Double, insets: MapInsets, metersPerPx: Double): VisibleArea =
-        VisibleArea(centerLat, centerLng, 0.0)
+    /** Drops an axis whose remaining size would be < 120 px (web `mapInsets`). */
+    fun effectiveInsets(raw: MapInsets, viewW: Double, viewH: Double): MapInsets {
+        var left = maxOf(0.0, raw.left)
+        var right = maxOf(0.0, raw.right)
+        var top = maxOf(0.0, raw.top)
+        var bottom = maxOf(0.0, raw.bottom)
+        if (viewW - left - right < MIN_VISIBLE_PX) { left = 0.0; right = 0.0 }
+        if (viewH - top - bottom < MIN_VISIBLE_PX) { top = 0.0; bottom = 0.0 }
+        return MapInsets(top = top, right = right, bottom = bottom, left = left)
+    }
 
-    /** Web `shifted()` offset: ((right-left)/2, (bottom-top)/2) px. STUB. */
-    fun shiftOffsetPx(insets: MapInsets): Pair<Double, Double> = 0.0 to 0.0
+    /** Web `visibleArea()`: centre of the uncovered rect, radius = half-diagonal. */
+    fun visibleArea(centerLat: Double, centerLng: Double, viewW: Double, viewH: Double, insets: MapInsets, metersPerPx: Double): VisibleArea {
+        val i = effectiveInsets(insets, viewW, viewH)
+        val vw = maxOf(1.0, viewW - i.left - i.right)
+        val vh = maxOf(1.0, viewH - i.top - i.bottom)
+        val dx = i.left + vw / 2 - viewW / 2
+        val dy = i.top + vh / 2 - viewH / 2
+        val dLat = -dy * metersPerPx / EQUATOR_M_PER_DEG
+        val cosLat = maxOf(1e-6, kotlin.math.cos(centerLat * kotlin.math.PI / 180))
+        val dLng = dx * metersPerPx / (EQUATOR_M_PER_DEG * cosLat)
+        val radius = kotlin.math.hypot(vw / 2, vh / 2) * metersPerPx
+        return VisibleArea(centerLat + dLat, centerLng + dLng, radius)
+    }
 
-    /** Web mercator ground resolution 156543.03 * cos(lat) / 2^zoom. STUB. */
-    fun metersPerPx(zoom: Double, latDeg: Double): Double = 0.0
+    /** Web `shifted()` offset: ((right-left)/2, (bottom-top)/2) px. */
+    fun shiftOffsetPx(insets: MapInsets): Pair<Double, Double> =
+        (insets.right - insets.left) / 2 to (insets.bottom - insets.top) / 2
+
+    /** Web mercator ground resolution 156543.03 * cos(lat) / 2^zoom. */
+    fun metersPerPx(zoom: Double, latDeg: Double): Double =
+        156543.03 * kotlin.math.cos(latDeg * kotlin.math.PI / 180) / 2.0.pow(zoom)
 
     fun stopTier(zoom: Double): StopTier = when {
         zoom >= StopTier.Hi.minZoom -> StopTier.Hi

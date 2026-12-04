@@ -153,9 +153,117 @@ struct NoticePill: View {
         Text(text)
             .font(.system(size: 13, weight: .semibold))
             .foregroundStyle(Tokens.fg)
-            .padding(.horizontal, 14).frame(minHeight: Tokens.chip)
+            .multilineTextAlignment(.center)
+            .lineLimit(2)
+            .padding(.horizontal, 14).padding(.vertical, 6).frame(minHeight: Tokens.chip)
             .glassSurface(cornerRadius: Tokens.chip / 2)
             .accessibilityAddTraits(.updatesFrequently)
+    }
+}
+
+/// Web-style single notice bar (alert > prompt > toast > update > status).
+struct NoticeBar: View {
+    let notice: NoticeUi
+    var onAction: (String) -> Void = { _ in }
+
+    var body: some View {
+        switch notice.kind {
+        case .status:
+            Text(notice.text)
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(Tokens.bg)
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .background(Tokens.fg, in: Capsule())
+                .shadow(color: .black.opacity(0.18), radius: 8, y: 4)
+                .accessibilityAddTraits(.updatesFrequently)
+
+        case .toast:
+            VStack(alignment: .leading, spacing: 2) {
+                Text(notice.text)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Tokens.bg)
+                if let sub = notice.sub, !sub.isEmpty {
+                    Text(sub)
+                        .font(.caption)
+                        .foregroundStyle(Tokens.bg.opacity(0.85))
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .frame(maxWidth: 420, alignment: .leading)
+            .background(Tokens.fg, in: RoundedRectangle(cornerRadius: Tokens.radiusBlock, style: .continuous))
+            .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+            .accessibilityAddTraits(.updatesFrequently)
+
+        case .alert:
+            noticeCard(background: Tokens.err, titleColor: .white, subColor: .white.opacity(0.9), borderColor: nil,
+                       primaryBg: .white, primaryFg: Tokens.err, secondaryBorder: .white.opacity(0.4), secondaryFg: .white)
+
+        case .prompt:
+            noticeCard(background: Tokens.bg, titleColor: Tokens.fg, subColor: Tokens.muted, borderColor: Tokens.accent,
+                       primaryBg: Tokens.accent, primaryFg: Tokens.onAccent, secondaryBorder: Tokens.line, secondaryFg: Tokens.fg)
+
+        case .update:
+            noticeCard(background: Tokens.bg, titleColor: Tokens.fg, subColor: Tokens.muted, borderColor: Tokens.line,
+                       primaryBg: Tokens.accent, primaryFg: Tokens.onAccent, secondaryBorder: Tokens.line, secondaryFg: Tokens.fg)
+        }
+    }
+
+    private func noticeCard(background: Color, titleColor: Color, subColor: Color, borderColor: Color?,
+                            primaryBg: Color, primaryFg: Color, secondaryBorder: Color, secondaryFg: Color) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(notice.text)
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(titleColor)
+            if let sub = notice.sub, !sub.isEmpty {
+                Text(sub)
+                    .font(.caption)
+                    .foregroundStyle(subColor)
+            }
+            if !notice.actions.isEmpty {
+                HStack(spacing: 8) {
+                    ForEach(Array(notice.actions.enumerated()), id: \.offset) { idx, label in
+                        let primary = idx == 0
+                        Button { onAction(label) } label: {
+                            Text(label)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(primary ? primaryFg : secondaryFg)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                                .frame(maxWidth: .infinity, minHeight: Tokens.touch)
+                                .padding(.horizontal, 10)
+                                .background(primary ? primaryBg : .clear,
+                                            in: RoundedRectangle(cornerRadius: Tokens.radiusControl, style: .continuous))
+                                .overlay {
+                                    if !primary {
+                                        RoundedRectangle(cornerRadius: Tokens.radiusControl, style: .continuous)
+                                            .stroke(secondaryBorder, lineWidth: 1)
+                                    }
+                                }
+                                .contentShape(RoundedRectangle(cornerRadius: Tokens.radiusControl, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.top, 6)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .frame(maxWidth: 420, alignment: .leading)
+        .background(background, in: RoundedRectangle(cornerRadius: Tokens.radiusBlock, style: .continuous))
+        .overlay {
+            if let borderColor {
+                RoundedRectangle(cornerRadius: Tokens.radiusBlock, style: .continuous)
+                    .stroke(borderColor, lineWidth: notice.kind == .prompt ? 2 : 1)
+            }
+        }
+        .shadow(color: .black.opacity(0.18), radius: 12, y: 6)
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -168,8 +276,10 @@ struct ConnectionBanner: View {
             Text(text)
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(Tokens.warn)
-                .padding(.horizontal, 12).frame(height: Tokens.chip)
+                .lineLimit(2)
+                .padding(.horizontal, 12).padding(.vertical, 6).frame(minHeight: Tokens.chip)
                 .glassSurface(cornerRadius: Tokens.chip / 2)
+                .accessibilityAddTraits(.updatesFrequently)
         }
     }
 

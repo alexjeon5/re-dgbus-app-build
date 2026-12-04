@@ -13,9 +13,24 @@ protocol DgbusBackend: AnyObject {
     /// All stops (map dots, z >= 15).
     var catalog: Store<[CatalogStopPos]> { get }
 
+    /// Persisted stop-favourite order mode (shared `FavoritesStore.sort`).
+    var favSort: Store<FavSortUi> { get }
+    var recents: Store<[RecentUi]> { get }
+    /// The one notice bar (alert > prompt > toast > update > status); nil = none.
+    var notices: Store<NoticeUi?> { get }
+
     func homeStore() -> Store<HomeUiState>
+    /// Route stores are cached per routeId so `rideStore` and `stopStore(routeContext:)` share the instance.
     func routeStore(routeId: String, routeNo: String?) -> Store<RouteUiState>
-    func stopStore(bsId: String) -> Store<StopUiState>
+    /// `routeContextId`: the open route screen's id (current-route block + track on the stop screen).
+    func stopStore(bsId: String, routeContextId: String?) -> Store<StopUiState>
+    /// Ride controller of an open route screen (shared `RideController`).
+    func rideStore(routeId: String) -> Store<RideUiState>
+    /// Vehicle replay engines fed by the stores: `.home` for the around buses, `.route(id)` for an open route.
+    func motionHome() -> MotionProviding
+    func motionRoute(routeId: String) -> MotionProviding
+    /// GPS fix if given, else geo-IP (shared `Dgbus.startPosition`).
+    func startPosition(gpsLat: Double?, gpsLng: Double?) async -> StartPositionUi?
     func searchStore() -> Store<SearchUiState>
 
     func onForeground()
@@ -30,6 +45,7 @@ extension DgbusBackend {
     func routeStore(routeId: String) -> Store<RouteUiState> {
         routeStore(routeId: routeId, routeNo: nil)
     }
+    func stopStore(bsId: String) -> Store<StopUiState> { stopStore(bsId: bsId, routeContextId: nil) }
 }
 
 @MainActor
