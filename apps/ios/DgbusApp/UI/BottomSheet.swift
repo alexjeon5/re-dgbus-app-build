@@ -50,12 +50,7 @@ struct BottomSheet<Content: View>: View {
         .frame(height: current)
         // Web phone sheet: full width, top corners only, flush with the screen bottom (fills the home-indicator area).
         .clipShape(UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28, style: .continuous))
-        .background(alignment: .top) {
-            UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28, style: .continuous)
-                .fill(Tokens.bg)
-                .shadow(color: .black.opacity(0.14), radius: 12, y: -2)
-                .ignoresSafeArea(edges: .bottom)
-        }
+        .background(alignment: .top) { SheetSurface() }
         .animation(dragging || reduceMotion ? nil : .spring(duration: 0.30, bounce: 0.08), value: snap)
         .onChange(of: current, initial: true) { _, h in
             onHeightChange?(h, dragging)
@@ -122,5 +117,22 @@ struct BottomSheet<Content: View>: View {
                 @unknown default: break
                 }
             }
+    }
+}
+
+/// Sheet surface: Apple Liquid Glass (system `glassEffect`) on iOS 26+, the web's solid panel below.
+/// Extends into the home-indicator area so the sheet sits flush with the screen bottom.
+private struct SheetSurface: View {
+    var body: some View {
+        let shape = UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28, style: .continuous)
+        if #available(iOS 26, *) {
+            Color.clear
+                .glassEffect(.regular, in: shape)
+                .ignoresSafeArea(edges: .bottom)
+        } else {
+            shape.fill(Tokens.bg)
+                .shadow(color: .black.opacity(0.14), radius: 12, y: -2)
+                .ignoresSafeArea(edges: .bottom)
+        }
     }
 }
