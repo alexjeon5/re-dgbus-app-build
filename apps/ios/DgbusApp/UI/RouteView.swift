@@ -35,6 +35,7 @@ private struct RouteContent: View {
     @State private var favDirty = false
     @State private var didInitialScroll = false
     @State private var routeMotion: MotionProviding?
+    @State private var serviceOpenKey: String?
 
     // MARK: - Derived state
 
@@ -405,12 +406,42 @@ private struct RouteContent: View {
                 .padding(.horizontal, 14)
                 .padding(.top, 6)
         } else if !store.state.serviceLine.isEmpty {
-            Text(store.state.serviceLine)
-                .font(.system(size: 12))
-                .foregroundStyle(Tokens.muted)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 14)
-                .padding(.top, 6)
+            let rows = store.state.serviceRows
+            let key = store.state.branchAll ? "all" : (store.state.listBranchId ?? "")
+            let open = !rows.isEmpty && serviceOpenKey == key
+            VStack(alignment: .leading, spacing: 2) {
+                if rows.isEmpty {
+                    Text(store.state.serviceLine)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Tokens.muted)
+                } else {
+                    Button {
+                        serviceOpenKey = open ? nil : key
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(store.state.serviceLine)
+                                .font(.system(size: 12))
+                            DgIconView(icon: .chevronRight, size: 12)
+                                .rotationEffect(.degrees(open ? -90 : 90))
+                        }
+                        .foregroundStyle(Tokens.muted)
+                        .frame(minHeight: Tokens.touch, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(open ? .isSelected : [])
+                    if open {
+                        ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                            Text(row)
+                                .font(.system(size: 12))
+                                .foregroundStyle(Tokens.muted)
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 14)
+            .padding(.top, rows.isEmpty ? 6 : 0)
         }
     }
 

@@ -183,6 +183,29 @@ fun fitPointsOf(layer: SceneLayer): List<LatLng> {
 fun needsExtraFitStep(boundsWpx: Double, boundsHpx: Double, rectWpx: Double, rectHpx: Double): Boolean =
     rectWpx > 0 && rectHpx > 0 && boundsWpx * 2 <= rectWpx && boundsHpx * 2 <= rectHpx
 
+/** How long after a route fit (and after each refit) a viewport change refits the route again (web `S.refit`, 1.5 s). */
+const val REFIT_WINDOW_MS = 1500L
+
+/** Wait after a viewport change before refitting, so the map has taken the new size (web `onViewportResize`, 150 ms). */
+const val REFIT_DELAY_MS = 150L
+
+/** What sizes the visible rectangle of the map: the view and the content padding after the 120 px guard. */
+data class ViewportKey(val viewW: Int, val viewH: Int, val left: Int, val top: Int, val right: Int, val bottom: Int)
+
+/** A real change of the viewport (rotation, keyboard, sheet height); the first measurement (view not laid out yet) is none. */
+fun viewportChanged(prev: ViewportKey?, now: ViewportKey): Boolean =
+    prev != null && prev.viewW > 0 && prev.viewH > 0 && now.viewW > 0 && now.viewH > 0 && prev != now
+
+/**
+ * Whether a viewport change refits the route (web `S.refit`): inside the window of the last fit, the route is
+ * still displayed, no bus is followed (the follow owns the camera) and the user has not dragged ([untilMs] 0 = cleared).
+ */
+fun refitWanted(untilMs: Long, nowMs: Long, routeOpen: Boolean, followedId: String?): Boolean =
+    routeOpen && followedId == null && untilMs > 0L && nowMs <= untilMs
+
+/** End of the refit window started at [nowMs]. */
+fun refitUntil(nowMs: Long): Long = nowMs + REFIT_WINDOW_MS
+
 /** The follow pan runs every [MapDefaults.FOLLOW_MS], never while a finger is on the map. */
 fun followDue(nowMs: Long, lastMs: Long, touching: Boolean): Boolean =
     !touching && nowMs - lastMs >= MapDefaults.FOLLOW_MS

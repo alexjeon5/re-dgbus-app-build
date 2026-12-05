@@ -8,11 +8,14 @@ struct HomePanel: View {
     @EnvironmentObject private var env: AppEnvironment
     @EnvironmentObject private var router: Router
     @EnvironmentObject private var layers: Store<MapLayersUi>
+    /// Phone sheet at its smallest snap: the around bus cards replace the tabs.
+    var peek = false
     @State private var tab: Tab?
 
     enum Tab: Hashable { case favorites, around }
 
-    init(home: Store<HomeUiState>, favorites: Store<[Favorite]>) {
+    init(home: Store<HomeUiState>, favorites: Store<[Favorite]>, peek: Bool = false) {
+        self.peek = peek
         self._home = ObservedObject(wrappedValue: home)
         self._favorites = ObservedObject(wrappedValue: favorites)
     }
@@ -23,6 +26,14 @@ struct HomePanel: View {
     }
 
     var body: some View {
+        if peek {
+            HomeAroundView(home: home, recents: env.backend.recents, layers: layers, peek: true)
+        } else {
+            fullBody
+        }
+    }
+
+    private var fullBody: some View {
         VStack(spacing: 0) {
             searchPill.padding(.horizontal, 14)
             SegmentBar(

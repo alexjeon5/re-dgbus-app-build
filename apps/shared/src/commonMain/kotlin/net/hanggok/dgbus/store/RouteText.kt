@@ -216,6 +216,13 @@ internal fun serviceLineText(pick: List<ServiceSection>): String {
     return parts.joinToString(" · ")
 }
 
+/** Web `updateServiceLine` expanded list: one line per section. */
+internal fun serviceRowTexts(pick: List<ServiceSection>): List<String> = pick.map { x ->
+    val first = x.first?.takeIf { it.isNotEmpty() }?.let { "첫차 $it" }
+    val last = x.last?.takeIf { it.isNotEmpty() }?.let { "막차 $it" }
+    (x.title ?: "전체") + " · " + listOfNotNull(first, last).joinToString(" · ")
+}
+
 private fun operatesText(offered: List<String>, note: String?): String {
     val n = note?.trim().orEmpty()
     if (n.isNotEmpty()) return n + "에만 운행"

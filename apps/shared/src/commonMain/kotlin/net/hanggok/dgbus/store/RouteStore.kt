@@ -502,6 +502,7 @@ class RouteStore internal constructor(
             dir = dir,
             dirTabs = dirTabs,
             serviceLine = if (closed.isNotEmpty()) "" else serviceLineText(pick),
+            serviceRows = if (closed.isNotEmpty() || pick.size < 2) emptyList() else serviceRowTexts(pick),
             closedLine = closed,
             repNote = res.repNote,
             nearPin = pin,

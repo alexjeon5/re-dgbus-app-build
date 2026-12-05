@@ -272,13 +272,18 @@ fun RouteScreen(
     val listState = rememberLazyListState()
     val picking = ride.phase == RidePhase.Pick
     val tabsInHeader = state.follow == null && ride.phase == RidePhase.Idle
-    val notes = remember(state.serviceLine, state.closedLine, state.repNote) {
-        listOf(state.serviceLine, state.closedLine, state.repNote).filter { it.isNotBlank() }
+    val otherNotes = remember(state.closedLine, state.repNote) {
+        listOf(state.closedLine, state.repNote).filter { it.isNotBlank() }
     }
+    val hasNotes = state.serviceLine.isNotBlank() || otherNotes.isNotEmpty()
+    // The expanded service line is remembered per branch (web `S.serviceOpen`: "all" or the branch id).
+    var serviceOpenKey by remember(store) { mutableStateOf<String?>(null) }
+    val serviceKey = if (state.branchAll) "all" else state.listBranchId.toString()
+    val serviceOpen = state.serviceRows.isNotEmpty() && serviceOpenKey == serviceKey
     val banner = routeBanner(state.mode, state.message)
     val showTabs = !tabsInHeader && state.dirTabs.size > 1
     val showStrip = layers.strip && state.gapStrip != null
-    val leading = listOf(showTabs, chips.isNotEmpty(), banner != null, state.nearPin != null, showStrip, notes.isNotEmpty()).count { it }
+    val leading = listOf(showTabs, chips.isNotEmpty(), banner != null, state.nearPin != null, showStrip, hasNotes).count { it }
 
     // Open on the followed bus or the stop nearest to me; once per direction/follow, never on a plain refresh.
     var scrolledFor by remember(store) { mutableStateOf<Pair<String?, String?>?>(null) }
@@ -405,7 +410,15 @@ fun RouteScreen(
                 }
                 state.nearPin?.let { pin -> item(key = "pin") { NearPinCard(pin, onClick = { openStop(pin.bsId) }) } }
                 if (showStrip) state.gapStrip?.let { strip -> item(key = "strip") { GapStrip(strip) } }
-                if (notes.isNotEmpty()) item(key = "notes") { RouteNotes(notes) }
+                if (hasNotes) item(key = "notes") {
+                    RouteNotes(
+                        serviceLine = state.serviceLine,
+                        serviceRows = state.serviceRows,
+                        open = serviceOpen,
+                        onToggle = { serviceOpenKey = if (serviceOpen) null else serviceKey },
+                        others = otherNotes,
+                    )
+                }
                 if (rows.isEmpty()) item(key = "empty") {
                     EmptyHint(if (state.mode == LiveMode.Starting) "조회 중…" else "정류장 정보 없음")
                 }

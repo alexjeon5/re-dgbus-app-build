@@ -1,3 +1,3 @@
 # re-dgbus app build mirror
 
-CI-only mirror of the native app sources. Source commit: 2d94a6d817475910e961f53550ed8b41a512ec89
+CI-only mirror of the native app sources. Source commit: cc71bba5bfab0a6e8ba2061193d97dc8b17ef295

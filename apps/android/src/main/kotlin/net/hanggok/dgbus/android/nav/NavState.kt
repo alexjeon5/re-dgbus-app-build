@@ -115,6 +115,9 @@ sealed interface Pane {
     data object Empty : Pane
 }
 
+/** What a phone draws: the [base] pane full screen and, when search or settings is on top, that [overlay] as a sheet over it. */
+data class PhoneScene(val base: Pane, val overlay: Dest?)
+
 data class NavState(val stack: List<Dest> = emptyList()) {
     val top: Dest?
         get() = stack.lastOrNull()
@@ -151,6 +154,12 @@ data class NavState(val stack: List<Dest> = emptyList()) {
         val index = stack.lastIndexOf(dest)
         if (index < 0) return this
         return copy(stack = stack.subList(0, index) + stack.subList(index + 1, stack.size))
+    }
+
+    /** Phone layout: a modal on top sheets over the home screen (map included) instead of replacing it. */
+    fun phoneScene(): PhoneScene {
+        val currentTop = top ?: return PhoneScene(Pane.Home, null)
+        return if (currentTop.isModal) PhoneScene(Pane.Home, currentTop) else PhoneScene(Pane.Detail(currentTop), null)
     }
 
     fun panes(widthDp: Float): List<Pane> {

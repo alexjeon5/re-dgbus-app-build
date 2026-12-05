@@ -65,6 +65,8 @@ fun SettingsScreen(
     settings: SettingsStore,
     auth: AuthManager,
     onBack: () -> Unit,
+    /** Drawn inside a sheet over the map: the sheet supplies the surface and the status bar room. */
+    overlay: Boolean = false,
 ) {
     val colors = Dg.colors
     val themePref by settings.theme.collectAsState()
@@ -76,10 +78,14 @@ fun SettingsScreen(
     val canLogout = authState !is AuthState.NeedsLogin
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.bg)
-            .statusBarsPadding(),
+        modifier = if (overlay) {
+            Modifier.fillMaxSize()
+        } else {
+            Modifier
+                .fillMaxSize()
+                .background(colors.bg)
+                .statusBarsPadding()
+        },
     ) {
         Row(
             modifier = Modifier

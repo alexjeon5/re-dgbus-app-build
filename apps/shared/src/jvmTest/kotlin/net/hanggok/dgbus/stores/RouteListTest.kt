@@ -350,6 +350,7 @@ class RouteListTest {
         )
         assertEquals("첫차 05:30 (가) · 막차 23:20 (라)", serviceLineText(s))
         assertEquals("첫차 06:00 (다) · 막차 23:20 (라)", serviceLineText(s.drop(1)))
+        assertEquals(listOf("A방면 · 첫차 05:30 · 막차 22:10", "B방면 · 첫차 06:00 · 막차 23:20"), net.hanggok.dgbus.store.serviceRowTexts(s))
         assertEquals("", serviceLineText(emptyList()))
         assertEquals("", routeClosedText(null))
         assertEquals("", routeClosedText(TripsToday(service = true)))

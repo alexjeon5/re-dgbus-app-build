@@ -368,12 +368,17 @@ struct NaverMapView: UIViewRepresentable {
         let eff = b.width > 0 && b.height > 0
             ? insets.effective(viewW: Double(b.width), viewH: Double(b.height))
             : insets
+        // Rotation, keyboard or sheet snap: the visible area changed (web `onViewportResize`).
+        var viewportChanged = b != c.lastBoundsSize
+        c.lastBoundsSize = b
         if c.insets != insets || c.appliedInsets != eff {
+            viewportChanged = true
             c.insets = insets
             c.appliedInsets = eff
             map.contentInset = UIEdgeInsets(top: eff.top, left: eff.left, bottom: eff.bottom, right: eff.right)
             c.reportSoon()
         }
+        if route == nil { c.refit = nil }
         if let focus, c.lastFocusId != focus.id {
             c.lastFocusId = focus.id
             let z = MapCamera.focusZoom(current: map.cameraPosition.zoom, minZoom: focus.zoom, keepZoom: focus.keepZoom)
@@ -383,11 +388,14 @@ struct NaverMapView: UIViewRepresentable {
             c.lastFitId = fit.id
             let bounds = NMGLatLngBounds(southWest: NMGLatLng(lat: fit.south, lng: fit.west),
                                          northEast: NMGLatLng(lat: fit.north, lng: fit.east))
-            map.moveCamera(NMFCameraUpdate(fit: bounds, padding: 40))
-            Self.extraZoomStep(map, bounds: bounds, insets: eff)
+            Self.applyFit(map, bounds: bounds, insets: eff)
+            // Web `S.refit`: for 1.5 s a size or inset change re-fits the same bounds; a drag clears it.
+            c.refit = Coordinator.Refit(bounds: bounds, until: Date().addingTimeInterval(1.5))
+            viewportChanged = false
             // The fit may land after the follow started: centre on the bus again (zoom as the follow asked).
             if followedId != nil { c.armKick(keepZoom: c.lastKickKeepZoom) }
         }
+        if viewportChanged { c.scheduleRefit() }
         c.syncFollow(followedId: followedId, paused: followPaused, keepZoom: followKeepZoom, kick: kick)
         c.followMeFix(map, me: me)
         c.scene = Coordinator.Scene(buses: buses, busStyle: busStyle, route: route, place: place,
@@ -397,6 +405,11 @@ struct NaverMapView: UIViewRepresentable {
                                     nearPinBsId: nearPinBsId, hoverBsId: hoverBsId)
         c.render()
         c.syncDisplayLinkState()
+    }
+
+    private static func applyFit(_ map: NMFMapView, bounds: NMGLatLngBounds, insets: ViewInsets) {
+        map.moveCamera(NMFCameraUpdate(fit: bounds, padding: 40))
+        extraZoomStep(map, bounds: bounds, insets: insets)
     }
 
     /// Web `fitArea`: `fit` can stop one zoom level short when the inset is lopsided (bottom sheet).
@@ -469,6 +482,13 @@ struct NaverMapView: UIViewRepresentable {
         private var gestureDragReported = false
         var insets = ViewInsets.zero
         var appliedInsets = ViewInsets.zero
+        var lastBoundsSize = CGSize.zero
+        struct Refit {
+            let id = UUID()
+            let bounds: NMGLatLngBounds
+            let until: Date
+        }
+        var refit: Refit?
         var lastFocusId: UUID?
         var lastFitId: UUID?
         var scene = Scene()
@@ -641,6 +661,24 @@ struct NaverMapView: UIViewRepresentable {
 
         // MARK: camera
 
+        /// Re-fit the route bounds after a viewport change inside the refit window. The map takes a moment to
+        /// adopt its new size, so the fit runs shortly after; it is skipped while a finger is down or a bus is followed.
+        func scheduleRefit() {
+            guard let r = refit, Date() <= r.until else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                guard let self, let map = self.map, let cur = self.refit, cur.id == r.id,
+                      !self.touching, self.followedId == nil else { return }
+                let b = map.bounds.size
+                guard b.width > 0, b.height > 0 else { return }
+                let eff = self.insets.effective(viewW: Double(b.width), viewH: Double(b.height))
+                if self.appliedInsets != eff {
+                    self.appliedInsets = eff
+                    map.contentInset = UIEdgeInsets(top: eff.top, left: eff.left, bottom: eff.bottom, right: eff.right)
+                }
+                NaverMapView.applyFit(map, bounds: cur.bounds, insets: eff)
+            }
+        }
+
         func mapViewCameraIdle(_ mapView: NMFMapView) {
             zoom = mapView.cameraPosition.zoom
             let b = mapView.bounds.size
@@ -657,6 +695,7 @@ struct NaverMapView: UIViewRepresentable {
 
         func mapView(_ mapView: NMFMapView, cameraWillChangeByReason reason: Int, animated: Bool) {
             if reason == NMFMapChangedByGesture {
+                refit = nil
                 onUserPan()
                 // Remember where the gesture started: only a drag (content moved, zoom unchanged)
                 // releases the camera from the bus, a pinch does not.

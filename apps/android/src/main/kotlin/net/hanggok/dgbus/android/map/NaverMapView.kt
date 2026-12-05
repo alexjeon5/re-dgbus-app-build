@@ -154,6 +154,10 @@ private class GestureState {
 private class FitState {
     var lastRequest = 0
     var pendingBounds: LatLngBounds? = null
+    /** Bounds of the last route fit and the end of its refit window (0 = no refit; a drag clears it). */
+    var refitBounds: LatLngBounds? = null
+    var refitUntilMs = 0L
+    var viewport: ViewportKey? = null
 }
 
 /**
@@ -345,6 +349,7 @@ fun NaverMapView(
                         idleGate.programmaticMove = false
                         // Only a pan releases the camera from the bus; a pinch/zoom does not (web: dragstart).
                         if (gestureReleasesFollow(map, gesture, density)) {
+                            fit.refitUntilMs = 0L
                             currentScene.effective()?.onUserMove?.invoke()
                         }
                     }
@@ -448,10 +453,29 @@ fun NaverMapView(
         delay(60)
         fit.lastRequest = fitRequest
         val bounds = LatLngBounds.fromOrNull(points.map { LatLng(it.lat, it.lng) }) ?: return@LaunchedEffect
-        val pad = (FitPaddingDp * density).roundToInt()
-        idleGate.programmaticMove = true
-        fit.pendingBounds = bounds
-        map.moveCamera(CameraUpdate.fitBounds(bounds, pad, pad, pad, pad).animate(CameraAnimation.Easing))
+        fit.refitBounds = bounds
+        fit.refitUntilMs = refitUntil(System.currentTimeMillis())
+        fitRouteBounds(map, bounds, fit, idleGate, density)
+    }
+
+    // Rotation, keyboard or sheet height change while the route is fitted (web `S.refit`): fit it again for 1.5 s
+    // after the last change, unless a bus is followed or the user dragged.
+    val effForRefit = if (viewW > 0 && viewH > 0) effectiveInsets(rawInsets, viewW, viewH) else MapInsetsPx.Zero
+    val viewport = ViewportKey(viewW, viewH, effForRefit.left, effForRefit.top, effForRefit.right, effForRefit.bottom)
+    LaunchedEffect(naverMap, viewport) {
+        val map = naverMap ?: return@LaunchedEffect
+        val prev = fit.viewport
+        fit.viewport = viewport
+        if (!viewportChanged(prev, viewport)) return@LaunchedEffect
+        fun wanted() = refitWanted(
+            fit.refitUntilMs, System.currentTimeMillis(), currentLayer?.routeStops?.isNotEmpty() == true, currentLayer?.followedId,
+        )
+        if (!wanted()) return@LaunchedEffect
+        delay(REFIT_DELAY_MS)
+        val bounds = fit.refitBounds ?: return@LaunchedEffect
+        if (!wanted()) return@LaunchedEffect
+        fit.refitUntilMs = refitUntil(System.currentTimeMillis())
+        fitRouteBounds(map, bounds, fit, idleGate, density)
     }
 
     // Scene sync: diff the screens' layer into overlays.
@@ -589,6 +613,14 @@ fun NaverMapView(
             )
         }
     }
+}
+
+/** Fits [bounds] with 40 dp around the content padding; the idle listener adds one more zoom step when it is still small. */
+private fun fitRouteBounds(map: NaverMap, bounds: LatLngBounds, fit: FitState, idleGate: CameraIdleGate, density: Float) {
+    val pad = (FitPaddingDp * density).roundToInt()
+    idleGate.programmaticMove = true
+    fit.pendingBounds = bounds
+    map.moveCamera(CameraUpdate.fitBounds(bounds, pad, pad, pad, pad).animate(CameraAnimation.Easing))
 }
 
 /** Whether the gesture the camera is in the middle of is a pan (not a pinch) that moved far enough to release. */

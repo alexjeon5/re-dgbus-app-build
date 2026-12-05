@@ -6,6 +6,8 @@ struct HomeAroundView: View {
     @ObservedObject var home: Store<HomeUiState>
     @ObservedObject var recents: Store<[RecentUi]>
     @ObservedObject var layers: Store<MapLayersUi>
+    /// Phone sheet at its smallest snap: header and a swipeable strip of bus cards instead of the list.
+    var peek = false
     @EnvironmentObject private var env: AppEnvironment
     @EnvironmentObject private var router: Router
     @EnvironmentObject private var mapModel: MapSceneModel
@@ -53,6 +55,14 @@ struct HomeAroundView: View {
     }
 
     var body: some View {
+        if peek {
+            peekCards
+        } else {
+            fullBody
+        }
+    }
+
+    private var fullBody: some View {
         VStack(alignment: .leading, spacing: 0) {
             if home.state.paused {
                 backToMeChip
@@ -71,6 +81,52 @@ struct HomeAroundView: View {
                     .font(.system(size: 12))
                     .foregroundStyle(Tokens.muted)
                     .padding(.top, 10)
+            }
+        }
+    }
+
+    // MARK: peek card strip (web `renderAroundCards`)
+
+    private var peekCards: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                Text(headerTitle)
+                    .font(.system(size: 15, weight: .bold))
+                if !headerCountText.isEmpty {
+                    Text(headerCountText)
+                        .font(.system(size: 13, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(Tokens.muted)
+                }
+                Spacer()
+                if home.state.refreshing {
+                    ProgressView().controlSize(.small)
+                }
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: Tokens.chip)
+
+            if isZoomedOut {
+                StateLine(text: "주변 버스는 지도 확대 후 표시")
+                    .padding(.horizontal, 14)
+            } else if home.state.rows.isEmpty {
+                let msg = combinedAroundMessage
+                let busy = home.state.loading || home.state.mode == .starting
+                StateLine(text: msg.isEmpty ? (busy ? "찾는 중" : "운행 버스 없음") : msg, loading: busy && msg.isEmpty)
+                    .padding(.horizontal, 14)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 12) {
+                        ForEach(home.state.rows) { row in
+                            AroundBusCard(row: row, layers: layers.state) {
+                                openAroundVehicle(row.vehicle)
+                            }
+                        }
+                    }
+                    .scrollTargetLayout()
+                }
+                .scrollTargetBehavior(.viewAligned)
+                .contentMargins(.horizontal, 14, for: .scrollContent)
+                .padding(.bottom, 8)
             }
         }
     }
@@ -326,22 +382,90 @@ struct HomeAroundView: View {
     }
 }
 
+/// Meta pieces of an around bus filtered by the map-display toggles.
+private func aroundVisibleMeta(_ row: AroundRow, layers: MapLayersUi) -> String {
+    let plate = row.vehicle.plate
+    return row.meta.filter { piece in
+        if !layers[.showNextStop] && piece.hasPrefix("다음 ") { return false }
+        if !layers[.showSpeed] && piece.hasSuffix("km/h") { return false }
+        if !layers[.showVno] && !plate.isEmpty && piece == plate { return false }
+        return true
+    }.joined(separator: " · ")
+}
+
+/// One card of the peek strip (web `.ac-card`): 200 pt wide, route sign and distance, direction and state, meta.
+private struct AroundBusCard: View {
+    let row: AroundRow
+    let layers: MapLayersUi
+    let onTap: () -> Void
+
+    private var meta: String { aroundVisibleMeta(row, layers: layers) }
+
+    private var accessibilityText: String {
+        [row.vehicle.routeNo, row.title, row.distText, row.stateText, meta]
+            .filter { !$0.isEmpty }
+            .joined(separator: ", ")
+    }
+
+    var body: some View {
+        Button(action: onTap) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    RouteSign(no: row.vehicle.routeNo, region: row.vehicle.region, express: row.vehicle.express)
+                    Spacer(minLength: 0)
+                    if !row.distText.isEmpty {
+                        Text(row.distText)
+                            .font(.system(size: 17, weight: .bold).monospacedDigit())
+                            .foregroundStyle(row.trend == .toward ? Tokens.accent : Tokens.fg)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                    }
+                }
+                HStack(spacing: 8) {
+                    Text(row.title)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Tokens.fg)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    if !row.stateText.isEmpty {
+                        Text(row.stateText)
+                            .font(.system(size: 12, weight: row.trend == .toward ? .semibold : .regular))
+                            .foregroundStyle(row.trend == .toward ? Tokens.accent : Tokens.muted)
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                }
+                if !meta.isEmpty {
+                    Text(meta)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Tokens.muted)
+                        .lineLimit(1)
+                }
+            }
+            .padding(12)
+            .frame(width: 200, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: Tokens.radiusBlock, style: .continuous).fill(Tokens.bg)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: Tokens.radiusBlock, style: .continuous)
+                    .stroke(Tokens.line, lineWidth: 1.5)
+            )
+            .opacity(row.trend == .away ? 0.6 : 1)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(accessibilityText)
+    }
+}
+
 /// One bus row in the around list (web `around-list.js` / mockup `Nearby.dc.html`).
 private struct HomeAroundBusRow: View {
     let row: AroundRow
     let layers: MapLayersUi
     let onTap: () -> Void
 
-    private var visibleMeta: String {
-        let plate = row.vehicle.plate
-        let filtered = row.meta.filter { piece in
-            if !layers[.showNextStop] && piece.hasPrefix("다음 ") { return false }
-            if !layers[.showSpeed] && piece.hasSuffix("km/h") { return false }
-            if !layers[.showVno] && !plate.isEmpty && piece == plate { return false }
-            return true
-        }
-        return filtered.joined(separator: " · ")
-    }
+    private var visibleMeta: String { aroundVisibleMeta(row, layers: layers) }
 
     private var accessibilityText: String {
         [row.vehicle.routeNo, row.title, row.distText, row.stateText, visibleMeta]

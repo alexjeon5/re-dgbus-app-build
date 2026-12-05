@@ -427,7 +427,7 @@ struct RootView: View {
         switch router.stack.last {
         case .route(let id, let routeNo): RouteView(routeId: id, routeNo: routeNo).id(id)
         case .stop(let id): StopView(bsId: id).id(id)
-        case nil: HomePanel(home: home, favorites: favorites)
+        case nil: HomePanel(home: home, favorites: favorites, peek: snap == .peek)
         }
     }
 

@@ -54,7 +54,11 @@ import net.hanggok.dgbus.android.nav.stopRouteContext
 import net.hanggok.dgbus.android.ui.LocalNoticeActions
 import net.hanggok.dgbus.android.ui.NoticeActions
 import net.hanggok.dgbus.android.ui.NoticeHost
+import net.hanggok.dgbus.android.nav.ModalOverlay
 import net.hanggok.dgbus.android.nav.NavViewModel
+import net.hanggok.dgbus.android.nav.recentRouteOf
+import net.hanggok.dgbus.android.nav.recentStopOf
+import net.hanggok.dgbus.android.nav.recentUnlessNewest
 import net.hanggok.dgbus.android.nav.Pane
 import net.hanggok.dgbus.android.ui.Dg
 import net.hanggok.dgbus.android.ui.DgTokens
@@ -178,12 +182,22 @@ private fun MainAppShell(dgbus: Dgbus) {
                     }
                 }
             } else {
+                // Search and settings are a sheet over the home screen and its map, not a screen of their own.
+                val phone = navState.phoneScene()
+                val modal = phone.overlay
                 Crossfade(
-                    targetState = panes[0],
+                    targetState = phone.base,
                     label = "singlePane",
                     modifier = Modifier.fillMaxSize(),
                 ) { pane ->
                     PaneContent(pane = pane, dgbus = dgbus, vm = vm, isTwoPane = false)
+                }
+                if (modal != null) {
+                    key(modal) {
+                        ModalOverlay(onDismiss = { vm.pop() }) {
+                            ModalContent(dest = modal, dgbus = dgbus, vm = vm, onBack = { vm.pop() }, overlay = true)
+                        }
+                    }
                 }
             }
         }
@@ -209,14 +223,29 @@ private fun PaneContent(
     key(pane) {
         when (pane) {
             Pane.Home -> {
+                // What home opens (cards, buses, favourites, a tapped or picked stop on the map) becomes a recent
+                // unless the list that knew more (alias, route type) just pushed it.
+                val recents = remember(dgbus) { dgbus.recents() }
+                val catalog = remember(dgbus) { dgbus.stopCatalog() }
+                val pushRoute = { routeId: String, routeNo: String? ->
+                    recentUnlessNewest(recents.items.value, recentRouteOf(routeNo, routeId))?.let(recents::push)
+                }
                 HomeDestination(
                     vm = vm,
                     favorites = dgbus.favorites,
-                    onOpenRoute = { routeId, routeNo -> vm.push(Dest.Route(routeId, routeNo)) },
+                    onOpenRoute = { routeId, routeNo ->
+                        pushRoute(routeId, routeNo)
+                        vm.push(Dest.Route(routeId, routeNo))
+                    },
                     onOpenVehicleRoute = { routeId, routeNo, vehicleId ->
+                        pushRoute(routeId, routeNo)
                         vm.push(Dest.Route(routeId, routeNo, followVehicleId = vehicleId))
                     },
-                    onOpenStop = { bsId -> vm.push(Dest.Stop(bsId)) },
+                    onOpenStop = { bsId ->
+                        val name = catalog.entries.value.firstOrNull { it.bsId == bsId }?.name
+                        recentUnlessNewest(recents.items.value, recentStopOf(bsId, name))?.let(recents::push)
+                        vm.push(Dest.Stop(bsId))
+                    },
                     onOpenSearch = { vm.push(Dest.Search) },
                     onOpenSettings = { vm.push(Dest.Settings) },
                 )
@@ -256,30 +285,43 @@ private fun PaneContent(
                             onBack = onBack,
                         )
                     }
-                    Dest.Search -> {
-                        val searchStore = remember(vm) { vm.searchStore() }
-                        SearchScreen(
-                            store = searchStore,
-                            onOpenRoute = { routeId, routeNo -> vm.push(Dest.Route(routeId, routeNo)) },
-                            onOpenStop = { bsId, lat, lng ->
-                                if (lat != null && lng != null) {
-                                    vm.focusMap(lat, lng)
-                                }
-                                vm.push(Dest.Stop(bsId))
-                            },
-                            onBack = onBack,
-                        )
-                    }
-                    Dest.Settings -> {
-                        SettingsScreen(
-                            settings = dgbus.settings,
-                            auth = dgbus.auth,
-                            onBack = onBack,
-                        )
+                    Dest.Search, Dest.Settings -> {
+                        ModalContent(dest = dest, dgbus = dgbus, vm = vm, onBack = onBack, overlay = false)
                     }
                 }
             }
         }
+    }
+}
+
+/** Search or settings: in a sheet over the map ([overlay]) on a phone, a panel of its own on a tablet. */
+@Composable
+private fun ModalContent(dest: Dest, dgbus: Dgbus, vm: NavViewModel, onBack: () -> Unit, overlay: Boolean) {
+    when (dest) {
+        Dest.Search -> {
+            val searchStore = remember(vm) { vm.searchStore() }
+            SearchScreen(
+                store = searchStore,
+                onOpenRoute = { routeId, routeNo -> vm.push(Dest.Route(routeId, routeNo)) },
+                onOpenStop = { bsId, lat, lng ->
+                    if (lat != null && lng != null) {
+                        vm.focusMap(lat, lng)
+                    }
+                    vm.push(Dest.Stop(bsId))
+                },
+                onBack = onBack,
+                overlay = overlay,
+            )
+        }
+        Dest.Settings -> {
+            SettingsScreen(
+                settings = dgbus.settings,
+                auth = dgbus.auth,
+                onBack = onBack,
+                overlay = overlay,
+            )
+        }
+        else -> Unit
     }
 }
 

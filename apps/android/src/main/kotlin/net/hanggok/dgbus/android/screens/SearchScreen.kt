@@ -91,6 +91,8 @@ fun SearchScreen(
     onOpenRoute: (routeId: String, routeNo: String?) -> Unit,
     onOpenStop: (bsId: String, lat: Double?, lng: Double?) -> Unit,
     onBack: () -> Unit,
+    /** Drawn inside a sheet over the map: the sheet supplies the surface, the status bar and keyboard room. */
+    overlay: Boolean = false,
 ) {
     val colors = Dg.colors
     val dgbus = LocalDgbus.current
@@ -157,11 +159,15 @@ fun SearchScreen(
     }
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.bg)
-            .statusBarsPadding()
-            .imePadding(),
+        modifier = if (overlay) {
+            Modifier.fillMaxSize()
+        } else {
+            Modifier
+                .fillMaxSize()
+                .background(colors.bg)
+                .statusBarsPadding()
+                .imePadding()
+        },
     ) {
         Row(
             modifier = Modifier

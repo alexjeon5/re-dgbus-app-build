@@ -342,4 +342,38 @@ class MapSceneLogicTest {
         lru["c"] = 3
         assertEquals(setOf("a", "c"), lru.keys)
     }
+
+    // --- route refit on viewport change (web `S.refit`) ---
+
+    private val portrait = ViewportKey(1080, 2200, 0, 0, 0, 900)
+
+    @Test
+    fun viewportChangeIgnoresTheFirstMeasurementAndEqualKeys() {
+        assertFalse(viewportChanged(null, portrait))
+        assertFalse(viewportChanged(ViewportKey(0, 0, 0, 0, 0, 0), portrait))
+        assertFalse(viewportChanged(portrait, portrait.copy()))
+    }
+
+    @Test
+    fun viewportChangeSeesRotationAndSheetHeight() {
+        assertTrue(viewportChanged(portrait, ViewportKey(2200, 1080, 0, 0, 0, 400)))
+        assertTrue(viewportChanged(portrait, portrait.copy(bottom = 1200)))
+        assertTrue(viewportChanged(portrait, portrait.copy(viewH = 1500)))
+    }
+
+    @Test
+    fun refitOnlyInsideTheWindowOfAnOpenUnfollowedRoute() {
+        val until = refitUntil(10_000L)
+        assertEquals(10_000L + REFIT_WINDOW_MS, until)
+        assertTrue(refitWanted(until, 10_000L + REFIT_WINDOW_MS, routeOpen = true, followedId = null))
+        assertFalse(refitWanted(until, 10_000L + REFIT_WINDOW_MS + 1, routeOpen = true, followedId = null))
+        assertFalse(refitWanted(until, 10_500L, routeOpen = false, followedId = null))
+        assertFalse(refitWanted(until, 10_500L, routeOpen = true, followedId = "v1"))
+    }
+
+    @Test
+    fun aDragClearsTheRefitWindow() {
+        assertFalse(refitWanted(0L, 0L, routeOpen = true, followedId = null))
+        assertFalse(refitWanted(0L, 10_500L, routeOpen = true, followedId = null))
+    }
 }

@@ -277,4 +277,46 @@ class HomeLogicTest {
         val state = HomeUiState(nearbyStops = listOf(stop))
         assertEquals(listOf(stop), state.nearbyStops)
     }
+
+    @Test
+    fun moveTargetStaysAmongTheSameKind() {
+        val favs = listOf(stopFav("a"), routeFav("401"), stopFav("b"), routeFav("9"), stopFav("c"))
+        // a stop moves past the route between two stops, onto the neighbouring stop's index
+        assertEquals(0 to 2, homeMoveTarget(favs, "a", 1))
+        assertEquals(2 to 0, homeMoveTarget(favs, "b", -1))
+        assertEquals(2 to 4, homeMoveTarget(favs, "b", 1))
+        assertEquals(3 to 1, homeMoveTarget(favs, "route:9", -1))
+        assertNull(homeMoveTarget(favs, "a", -1))
+        assertNull(homeMoveTarget(favs, "c", 1))
+        assertNull(homeMoveTarget(favs, "route:9", 1))
+        assertNull(homeMoveTarget(favs, "zzz", 1))
+        assertNull(homeMoveTarget(favs, "a", 0))
+    }
+
+    @Test
+    fun movingByTheTargetKeepsTheOtherKindsInPlace() {
+        val favs = listOf(stopFav("a"), routeFav("401"), stopFav("b"))
+        val (from, to) = homeMoveTarget(favs, "a", 1)!!
+        val moved = favs.toMutableList().also { it.add(to, it.removeAt(from)) }
+        assertEquals(listOf("route:401", "b", "a"), moved.map { it.id })
+        // the stops swapped, the route kept its place among them only relative to the swap
+        assertEquals(listOf("b", "a"), moved.filter { it.kind == FavoriteKind.Stop }.map { it.id })
+    }
+
+    @Test
+    fun dragSwapsOnlyPastHalfOfTheNeighbour() {
+        // 200 px neighbours: nothing up to 100 px, then one place and the offset keeps what is left
+        assertEquals(HomeDragStep(0, 90f), homeDragStep(90f, 200, 200))
+        assertEquals(HomeDragStep(1, -90f), homeDragStep(110f, 200, 200))
+        assertEquals(HomeDragStep(0, -100f), homeDragStep(-100f, 200, 200))
+        assertEquals(HomeDragStep(-1, 90f), homeDragStep(-110f, 200, 200))
+    }
+
+    @Test
+    fun dragAtTheEndsOrWithoutKnownSizesDoesNotSwap() {
+        assertEquals(HomeDragStep(0, 500f), homeDragStep(500f, 200, null))
+        assertEquals(HomeDragStep(0, -500f), homeDragStep(-500f, null, 200))
+        assertEquals(HomeDragStep(0, 300f), homeDragStep(300f, 200, 0))
+        assertEquals(HomeDragStep(0, 0f), homeDragStep(0f, 200, 200))
+    }
 }

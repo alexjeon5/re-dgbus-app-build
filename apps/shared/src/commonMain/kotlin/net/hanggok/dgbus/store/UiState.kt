@@ -243,6 +243,8 @@ data class RouteUiState(
     val dir: String? = null,
     val dirTabs: List<DirTabUi> = emptyList(),
     val serviceLine: String = "",
+    /** Per-section lines ("구역 · 첫차 05:30 · 막차 22:10") the service line expands to; empty unless there is more than one section. */
+    val serviceRows: List<String> = emptyList(),
     val closedLine: String = "",
     val repNote: String = "",
     val nearPin: NearPinUi? = null,

@@ -19,14 +19,23 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -36,6 +45,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import net.hanggok.dgbus.Region
+import net.hanggok.dgbus.android.nav.LocalDgbus
+import net.hanggok.dgbus.android.nav.recentRouteOf
+import net.hanggok.dgbus.android.nav.recentStopOf
 import net.hanggok.dgbus.android.ui.Dg
 import net.hanggok.dgbus.android.ui.DgIcons
 import net.hanggok.dgbus.android.ui.DgTokens
@@ -112,7 +124,64 @@ internal fun HomeFavoritesList(
     val editToggle: @Composable () -> Unit = {
         HomeTextAction(if (editing) "완료" else "편집", { onEditing(!editing) })
     }
-    LazyColumn(modifier = modifier, contentPadding = homeListPadding()) {
+
+    // Long-press drag on a handle: the picked row follows the finger, and swaps with a neighbour once half over it.
+    val listState = rememberLazyListState()
+    val favsNow by rememberUpdatedState(favs)
+    var dragId by remember { mutableStateOf<String?>(null) }
+    var dragDy by remember { mutableFloatStateOf(0f) }
+    val drag = remember(favorites, listState) {
+        HomeFavDrag(
+            onStart = { id ->
+                dragId = id
+                dragDy = 0f
+            },
+            onDrag = { id, dy ->
+                var offset = dragDy + dy
+                val list = favsNow
+                val me = list.firstOrNull { it.id == id }
+                if (me != null) {
+                    val peers = list.filter { it.kind == me.kind }
+                    val i = peers.indexOfFirst { it.id == id }
+                    fun sizeOf(f: Favorite?): Int? {
+                        val key = when (f?.kind) {
+                            null -> return null
+                            FavoriteKind.Stop -> "fav-${f.id}"
+                            else -> "route-${f.id}"
+                        }
+                        return listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }?.size
+                    }
+                    val step = homeDragStep(offset, sizeOf(peers.getOrNull(i - 1)), sizeOf(peers.getOrNull(i + 1)))
+                    if (step.step != 0) {
+                        homeMoveTarget(list, id, step.step)?.let { (from, to) -> favorites.move(from, to) }
+                        offset = step.offsetPx
+                    }
+                }
+                dragDy = offset
+            },
+            onEnd = {
+                dragId = null
+                dragDy = 0f
+            },
+        )
+    }
+    fun pickedUp(id: String): Modifier = if (dragId == id) {
+        Modifier.zIndex(1f).graphicsLayer { translationY = dragDy }.background(colors.bg)
+    } else {
+        Modifier
+    }
+
+    // A favourite card knows its alias, a route favourite its type: push them before the generic push of the screen.
+    val recentsPush = recentStore
+    val openStop: (String, String) -> Unit = { bsId, name ->
+        recentStopOf(bsId, name)?.let(recentsPush::push)
+        open.stop(bsId)
+    }
+    val openRoute: (String, String?, String?) -> Unit = { id, no, tcd ->
+        recentRouteOf(no, id, tcd)?.let(recentsPush::push)
+        open.route(id, no)
+    }
+    LazyColumn(state = listState, modifier = modifier, contentPadding = homeListPadding()) {
         if (stopCards.isNotEmpty()) {
             item(key = "fav-head") {
                 HomeSectionHead("즐겨찾기") {
@@ -126,18 +195,20 @@ internal fun HomeFavoritesList(
                 }
             }
             items(stopCards, key = { "fav-${it.first.id}" }) { (fav, card) ->
-                HomeStopCard(
-                    card = card,
-                    onOpenStop = { open.stop(card.bsId) },
-                    onOpenRoute = open.route,
-                    onRetry = { store.refreshCards(true) },
-                    editBlock = if (editing) {
-                        { HomeStopEdit(fav, card, sort, homePeerPosition(favs, fav.id), favorites) }
-                    } else {
-                        null
-                    },
-                )
-                HomeDivider()
+                Column(modifier = pickedUp(fav.id)) {
+                    HomeStopCard(
+                        card = card,
+                        onOpenStop = { openStop(card.bsId, card.title) },
+                        onOpenRoute = { id, no -> openRoute(id, no, null) },
+                        onRetry = { store.refreshCards(true) },
+                        editBlock = if (editing) {
+                            { HomeStopEdit(fav, card, sort, drag, favorites) }
+                        } else {
+                            null
+                        },
+                    )
+                    HomeDivider()
+                }
             }
         }
 
@@ -187,13 +258,13 @@ internal fun HomeFavoritesList(
                 Column {
                     HomeStopCard(
                         card = card,
-                        onOpenStop = { open.stop(card.bsId) },
-                        onOpenRoute = open.route,
+                        onOpenStop = { openStop(card.bsId, card.title) },
+                        onOpenRoute = { id, no -> openRoute(id, no, null) },
                         onRetry = { store.refreshCards(true) },
                     )
                     HomeTextAction(
                         text = card.title + " 정류장 전체 보기",
-                        onClick = { open.stop(card.bsId) },
+                        onClick = { openStop(card.bsId, card.title) },
                         modifier = Modifier.padding(start = 4.dp),
                     )
                 }
@@ -229,12 +300,12 @@ internal fun HomeFavoritesList(
             if (editing) {
                 items(routeFavs, key = { "route-${it.id}" }) { f ->
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                        modifier = pickedUp(f.id).fillMaxWidth().padding(horizontal = 16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         RouteSign(homeFavoriteRouteNo(f), f.region.takeUnless { it == Region.Unknown }, f.routeTCd == "1" || f.routeTCd == "7")
                         Box(Modifier.weight(1f))
-                        HomeEditActions(f.id, f.kind, sort, homePeerPosition(favs, f.id), favorites)
+                        HomeEditActions(f.id, f.kind, sort, drag, favorites)
                     }
                 }
             } else {
@@ -251,7 +322,12 @@ internal fun HomeFavoritesList(
                                     .clip(RoundedCornerShape(DgTokens.Radius.control))
                                     .clickable(role = Role.Button) {
                                         val id = homeFavoriteRouteId(f)
-                                        if (id != null) open.route(id, homeFavoriteRouteNo(f)) else open.routeByNo(homeFavoriteRouteNo(f))
+                                        if (id != null) {
+                                            openRoute(id, homeFavoriteRouteNo(f), f.routeTCd)
+                                        } else {
+                                            recentRouteOf(homeFavoriteRouteNo(f), null, f.routeTCd)?.let(recentsPush::push)
+                                            open.routeByNo(homeFavoriteRouteNo(f))
+                                        }
                                     },
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -284,6 +360,8 @@ internal fun HomeFavoritesList(
                             .weight(1f)
                             .defaultMinSize(minHeight = DgTokens.Size.touch)
                             .clickable(role = Role.Button) {
+                                // Opening a recent moves it to the front, like the web.
+                                recentsPush.push(item)
                                 when (item) {
                                     is RecentItem.Stop -> open.stop(item.bsId)
                                     is RecentItem.Route -> if (item.routeId.isNotBlank()) open.route(item.routeId, item.routeNo) else open.routeByNo(item.routeNo)
@@ -348,6 +426,11 @@ internal fun HomeAroundList(
     modifier: Modifier = Modifier,
 ) {
     val colors = Dg.colors
+    val recentsPush = LocalDgbus.current.recents()
+    val openBus: (net.hanggok.dgbus.store.VehicleUi) -> Unit = { v ->
+        recentRouteOf(v.routeNo, v.routeId, v.routeTCd)?.let(recentsPush::push)
+        onOpen(v)
+    }
     LazyColumn(modifier = modifier, contentPadding = homeListPadding()) {
         if (state.aroundMessage.isNotEmpty()) {
             item(key = "around-message") {
@@ -379,7 +462,7 @@ internal fun HomeAroundList(
             }
         }
         items(state.rows, key = { "bus-" + it.vehicle.id }) { row ->
-            HomeAroundRow(row, onOpen)
+            HomeAroundRow(row, openBus)
             HomeDivider()
         }
         if (extras.awayNote.isNotEmpty()) {

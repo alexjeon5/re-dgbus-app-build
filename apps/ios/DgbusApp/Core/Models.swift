@@ -251,6 +251,8 @@ struct RouteUiState: Equatable {
     var dir: String? = nil
     var dirTabs: [DirTabUi] = []
     var serviceLine = ""
+    /// One text per section; non-empty only with two or more sections.
+    var serviceRows: [String] = []
     var closedLine = ""
     var repNote = ""
     var nearPin: NearPinUi? = nil

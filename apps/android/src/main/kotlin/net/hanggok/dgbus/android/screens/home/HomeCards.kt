@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -36,6 +37,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
@@ -201,7 +207,7 @@ internal fun HomeStopEdit(
     favorite: Favorite,
     card: StopCardUi,
     sort: FavSort,
-    peer: Pair<Int, Int>?,
+    drag: HomeFavDrag?,
     favorites: FavoritesStore,
 ) {
     val colors = Dg.colors
@@ -242,25 +248,67 @@ internal fun HomeStopEdit(
                 }
             }
         }
-        HomeEditActions(favorite.id, favorite.kind, sort, peer, favorites)
+        HomeEditActions(favorite.id, favorite.kind, sort, drag, favorites)
     }
 }
 
-/** Move up/down (when the sort allows it) and delete of a favourite. */
+/** Callbacks of a long-press drag on a favourite's handle; the list owns the offset and the reorder. */
+internal class HomeFavDrag(
+    val onStart: (id: String) -> Unit,
+    val onDrag: (id: String, dyPx: Float) -> Unit,
+    val onEnd: () -> Unit,
+)
+
+/** Drag handle (three bars): a long press picks the favourite up, moving the finger reorders it. */
+@Composable
+private fun HomeDragHandle(id: String, drag: HomeFavDrag) {
+    val haptics = LocalHapticFeedback.current
+    val startNow by rememberUpdatedState(drag)
+    Box(
+        modifier = Modifier
+            .size(DgTokens.Size.touch)
+            .semantics { contentDescription = "길게 눌러 순서 바꾸기" }
+            .pointerInput(id) {
+                detectDragGesturesAfterLongPress(
+                    onDragStart = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        startNow.onStart(id)
+                    },
+                    onDrag = { change, amount ->
+                        change.consume()
+                        startNow.onDrag(id, amount.y)
+                    },
+                    onDragEnd = { startNow.onEnd() },
+                    onDragCancel = { startNow.onEnd() },
+                )
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            repeat(3) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 16.dp, height = 2.dp)
+                        .clip(RoundedCornerShape(DgTokens.Radius.pill))
+                        .background(Dg.colors.muted),
+                )
+            }
+        }
+    }
+}
+
+/** Drag handle (when the sort allows reordering) and delete of a favourite. */
 @Composable
 internal fun HomeEditActions(
     id: String,
     kind: net.hanggok.dgbus.store.FavoriteKind,
     sort: FavSort,
-    peer: Pair<Int, Int>?,
+    drag: HomeFavDrag?,
     favorites: FavoritesStore,
     modifier: Modifier = Modifier,
 ) {
     Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
-        if (homeShowMoveButtons(kind, sort)) {
-            HomeIconAction(DgIcons.ArrowUp, "위로 이동", { favorites.moveFav(id, -1) }, enabled = peer != null && peer.first > 0)
-            HomeIconAction(DgIcons.ArrowDown, "아래로 이동", { favorites.moveFav(id, 1) }, enabled = peer != null && peer.first < peer.second - 1)
-        }
+        if (drag != null && homeShowMoveButtons(kind, sort)) HomeDragHandle(id, drag)
         Spacer(Modifier.weight(1f))
         HomeTextAction("삭제", { favorites.remove(id) }, color = Dg.colors.err)
     }

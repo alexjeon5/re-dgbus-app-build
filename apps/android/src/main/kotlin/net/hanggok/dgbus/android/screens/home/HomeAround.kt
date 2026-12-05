@@ -29,6 +29,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import net.hanggok.dgbus.Region
+import net.hanggok.dgbus.android.nav.LocalDgbus
+import net.hanggok.dgbus.android.nav.recentRouteOf
 import net.hanggok.dgbus.android.ui.Dg
 import net.hanggok.dgbus.android.ui.DgIcons
 import net.hanggok.dgbus.android.ui.DgTokens
@@ -132,6 +134,11 @@ internal fun HomeAroundCards(
         }
         return
     }
+    val recentsPush = LocalDgbus.current.recents()
+    val openBus: (VehicleUi) -> Unit = { v ->
+        recentRouteOf(v.routeNo, v.routeId, v.routeTCd)?.let(recentsPush::push)
+        onOpen(v)
+    }
     HorizontalPager(
         state = pagerState,
         modifier = modifier.fillMaxWidth(),
@@ -141,7 +148,7 @@ internal fun HomeAroundCards(
         key = { rows.getOrNull(it)?.vehicle?.id ?: "page-$it" },
     ) { page ->
         val row = rows.getOrNull(page) ?: return@HorizontalPager
-        HomeAroundCard(row, selected = pagerState.currentPage == page, onOpen = onOpen)
+        HomeAroundCard(row, selected = pagerState.currentPage == page, onOpen = openBus)
     }
 }
 

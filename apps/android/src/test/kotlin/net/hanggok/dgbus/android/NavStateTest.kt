@@ -3,6 +3,7 @@ package net.hanggok.dgbus.android
 import net.hanggok.dgbus.android.nav.Dest
 import net.hanggok.dgbus.android.nav.NavState
 import net.hanggok.dgbus.android.nav.Pane
+import net.hanggok.dgbus.android.nav.PhoneScene
 import net.hanggok.dgbus.android.nav.stopRouteContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -290,5 +291,23 @@ class NavStateTest {
         assertEquals(listOf<Dest>(Dest.Route("z"), route), s.popTo(route).stack)
         assertEquals(s, s.popTo(Dest.Route("nope")))
         assertEquals(s, s.popTo(Dest.Stop("s2")))
+    }
+
+    @Test
+    fun aPhoneSheetsSearchAndSettingsOverHome() {
+        assertEquals(PhoneScene(Pane.Home, null), NavState().phoneScene())
+        assertEquals(PhoneScene(Pane.Home, Dest.Search), NavState(listOf(Dest.Search)).phoneScene())
+        assertEquals(PhoneScene(Pane.Home, Dest.Settings), NavState(listOf(Dest.Settings)).phoneScene())
+        // a modal swapped for another one keeps one sheet
+        assertEquals(PhoneScene(Pane.Home, Dest.Settings), NavState(listOf(Dest.Search)).push(Dest.Settings).phoneScene())
+    }
+
+    @Test
+    fun aRouteOpenedFromTheSheetLeavesTheSheetAndBackBringsItBack() {
+        val route = Dest.Route("r1", "401")
+        val opened = NavState(listOf(Dest.Search)).push(route)
+        assertEquals(PhoneScene(Pane.Detail(route), null), opened.phoneScene())
+        assertEquals(PhoneScene(Pane.Home, Dest.Search), opened.pop().phoneScene())
+        assertEquals(PhoneScene(Pane.Home, null), opened.pop().pop().phoneScene())
     }
 }

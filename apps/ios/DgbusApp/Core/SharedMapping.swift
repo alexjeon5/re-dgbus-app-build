@@ -522,6 +522,7 @@ enum SharedMapping {
             dir: s.dir,
             dirTabs: s.dirTabs.map { DirTabUi(dir: $0.dir, title: $0.title, count: Int($0.count)) },
             serviceLine: s.serviceLine,
+            serviceRows: s.serviceRows,
             closedLine: s.closedLine,
             repNote: s.repNote,
             nearPin: s.nearPin.map {

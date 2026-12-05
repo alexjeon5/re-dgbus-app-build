@@ -177,6 +177,37 @@ internal fun homePeerPosition(favs: List<Favorite>, id: String): Pair<Int, Int>?
     return peers.indexOfFirst { it.id == id } to peers.size
 }
 
+/**
+ * Absolute indexes (from, to) for [FavoritesStore.move] that put favourite [id] one place up ([step] < 0) or down
+ * among the favourites of its own kind (a favourite never crosses kinds); null at either end or for an unknown id.
+ */
+internal fun homeMoveTarget(favs: List<Favorite>, id: String, step: Int): Pair<Int, Int>? {
+    val from = favs.indexOfFirst { it.id == id }
+    if (from < 0 || step == 0) return null
+    val dir = if (step < 0) -1 else 1
+    var to = from + dir
+    while (to in favs.indices && favs[to].kind != favs[from].kind) to += dir
+    return if (to in favs.indices) from to to else null
+}
+
+/** One reorder decision while a favourite is dragged: [step] places to move (-1, 0, +1) and the offset that stays. */
+internal data class HomeDragStep(val step: Int, val offsetPx: Float)
+
+/**
+ * The dragged row follows the finger by [offsetPx]; once it covers more than half of the neighbour in its drag
+ * direction (heights [prevSizePx] above, [nextSizePx] below, null at an end) it swaps with it and the offset is
+ * reduced by that neighbour's height, so the row stays under the finger.
+ */
+internal fun homeDragStep(offsetPx: Float, prevSizePx: Int?, nextSizePx: Int?): HomeDragStep {
+    if (offsetPx > 0f && nextSizePx != null && nextSizePx > 0 && offsetPx > nextSizePx / 2f) {
+        return HomeDragStep(1, offsetPx - nextSizePx)
+    }
+    if (offsetPx < 0f && prevSizePx != null && prevSizePx > 0 && -offsetPx > prevSizePx / 2f) {
+        return HomeDragStep(-1, offsetPx + prevSizePx)
+    }
+    return HomeDragStep(0, offsetPx)
+}
+
 /** Favourite stops with a position (own or from the catalog) for the map's star markers. */
 internal fun homeStarStops(favs: List<Favorite>, catalog: List<CatalogStopUi>): List<CatalogStopUi> {
     val byId = if (catalog.isEmpty()) emptyMap() else catalog.associateBy { it.bsId }

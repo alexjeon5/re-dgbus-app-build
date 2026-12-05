@@ -356,6 +356,7 @@ enum FakeData {
             dir: activeDir,
             dirTabs: dirTabs,
             serviceLine: "첫차 05:30 · 막차 22:40 · 배차 12분",
+            serviceRows: [],
             closedLine: "",
             repNote: branchAll ? "대표 노선 기준 · 분기 구간은 펼쳐서 확인" : "",
             nearPin: nearPin,

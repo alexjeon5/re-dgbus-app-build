@@ -13,9 +13,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -245,11 +247,50 @@ internal fun GapStrip(strip: GapStripUi, modifier: Modifier = Modifier) {
     }
 }
 
-/** First/last bus, closed-day and representative-branch lines: plain muted text, only the non-empty ones. */
+/**
+ * First/last bus line, closed-day and representative-branch lines: plain muted text, only the non-empty ones.
+ * With [serviceRows] the service line is a button (web `updateServiceLine`) that lists them below when [open].
+ */
 @Composable
-internal fun RouteNotes(lines: List<String>) {
-    for (t in lines) {
-        Text(t, color = Dg.colors.muted, fontSize = DgTokens.Type.chipSize, lineHeight = 17.sp, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 3.dp))
+internal fun RouteNotes(
+    serviceLine: String,
+    serviceRows: List<String>,
+    open: Boolean,
+    onToggle: () -> Unit,
+    others: List<String>,
+) {
+    val colors = Dg.colors
+    val noteMod = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 3.dp)
+    if (serviceLine.isNotBlank()) {
+        if (serviceRows.isEmpty()) {
+            Text(serviceLine, color = colors.muted, fontSize = DgTokens.Type.chipSize, lineHeight = 17.sp, modifier = noteMod)
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = DgTokens.Size.touch)
+                    .clickable(role = Role.Button, onClick = onToggle)
+                    .padding(horizontal = 16.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(serviceLine, color = colors.muted, fontSize = DgTokens.Type.chipSize, lineHeight = 17.sp, modifier = Modifier.weight(1f, fill = false))
+                Icon(
+                    imageVector = if (open) DgIcons.ArrowUp else DgIcons.ArrowDown,
+                    contentDescription = if (open) "접기" else "펼치기",
+                    tint = colors.muted,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+            if (open) {
+                for (t in serviceRows) {
+                    Text(t, color = colors.muted, fontSize = DgTokens.Type.chipSize, lineHeight = 17.sp, modifier = Modifier.fillMaxWidth().padding(start = 28.dp, end = 16.dp, top = 2.dp, bottom = 2.dp))
+                }
+            }
+        }
+    }
+    for (t in others) {
+        Text(t, color = colors.muted, fontSize = DgTokens.Type.chipSize, lineHeight = 17.sp, modifier = noteMod)
     }
 }
 
