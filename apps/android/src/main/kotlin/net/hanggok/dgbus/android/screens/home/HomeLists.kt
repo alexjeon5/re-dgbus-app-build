@@ -2,6 +2,7 @@ package net.hanggok.dgbus.android
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,16 +26,19 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
@@ -130,40 +134,62 @@ internal fun HomeFavoritesList(
     val favsNow by rememberUpdatedState(favs)
     var dragId by remember { mutableStateOf<String?>(null) }
     var dragDy by remember { mutableFloatStateOf(0f) }
-    val drag = remember(favorites, listState) {
+    // Swaps the picked row with a neighbour once half over it; returns the offset that stays.
+    val settle: (String, Float) -> Float = remember(favorites, listState) {
+        { id, offsetIn ->
+            var offset = offsetIn
+            val list = favsNow
+            val me = list.firstOrNull { it.id == id }
+            if (me != null) {
+                val peers = list.filter { it.kind == me.kind }
+                val i = peers.indexOfFirst { it.id == id }
+                fun sizeOf(f: Favorite?): Int? {
+                    val key = when (f?.kind) {
+                        null -> return null
+                        FavoriteKind.Stop -> "fav-${f.id}"
+                        else -> "route-${f.id}"
+                    }
+                    return listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }?.size
+                }
+                val step = homeDragStep(offset, sizeOf(peers.getOrNull(i - 1)), sizeOf(peers.getOrNull(i + 1)))
+                if (step.step != 0) {
+                    homeMoveTarget(list, id, step.step)?.let { (from, to) -> favorites.move(from, to) }
+                    offset = step.offsetPx
+                }
+            }
+            offset
+        }
+    }
+    val drag = remember(favorites, listState, settle) {
         HomeFavDrag(
             onStart = { id ->
                 dragId = id
                 dragDy = 0f
             },
-            onDrag = { id, dy ->
-                var offset = dragDy + dy
-                val list = favsNow
-                val me = list.firstOrNull { it.id == id }
-                if (me != null) {
-                    val peers = list.filter { it.kind == me.kind }
-                    val i = peers.indexOfFirst { it.id == id }
-                    fun sizeOf(f: Favorite?): Int? {
-                        val key = when (f?.kind) {
-                            null -> return null
-                            FavoriteKind.Stop -> "fav-${f.id}"
-                            else -> "route-${f.id}"
-                        }
-                        return listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }?.size
-                    }
-                    val step = homeDragStep(offset, sizeOf(peers.getOrNull(i - 1)), sizeOf(peers.getOrNull(i + 1)))
-                    if (step.step != 0) {
-                        homeMoveTarget(list, id, step.step)?.let { (from, to) -> favorites.move(from, to) }
-                        offset = step.offsetPx
-                    }
-                }
-                dragDy = offset
-            },
+            onDrag = { id, dy -> dragDy = settle(id, dragDy + dy) },
             onEnd = {
                 dragId = null
                 dragDy = 0f
             },
         )
+    }
+    // Near the top or bottom edge the list scrolls on its own; the row stays under the finger, so its offset takes
+    // up what the list moved.
+    val density = LocalDensity.current
+    LaunchedEffect(dragId, listState) {
+        val id = dragId ?: return@LaunchedEffect
+        val edge = with(density) { 56.dp.toPx() }
+        val maxStep = with(density) { 18.dp.toPx() }
+        val keys = listOf<Any>("fav-$id", "route-$id")
+        while (true) {
+            withFrameNanos { }
+            val info = listState.layoutInfo
+            val row = info.visibleItemsInfo.firstOrNull { it.key in keys } ?: continue
+            val delta = homeDragAutoScroll(row.offset + dragDy, row.size, info.viewportStartOffset, info.viewportEndOffset, edge, maxStep)
+            if (delta == 0f) continue
+            val moved = listState.scrollBy(delta)
+            if (moved != 0f) dragDy = settle(id, dragDy + moved)
+        }
     }
     fun pickedUp(id: String): Modifier = if (dragId == id) {
         Modifier.zIndex(1f).graphicsLayer { translationY = dragDy }.background(colors.bg)

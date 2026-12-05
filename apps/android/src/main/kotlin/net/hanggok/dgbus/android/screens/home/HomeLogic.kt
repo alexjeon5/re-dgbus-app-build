@@ -208,6 +208,27 @@ internal fun homeDragStep(offsetPx: Float, prevSizePx: Int?, nextSizePx: Int?): 
     return HomeDragStep(0, offsetPx)
 }
 
+/**
+ * Per-frame scroll amount (px, signed: negative scrolls towards the start) while a row is dragged: 0 while the row
+ * ([itemTopPx], [itemSizePx], in the list's own coordinates) stays clear of the [edgePx] zones inside the viewport
+ * [viewportStartPx]..[viewportEndPx], growing in proportion to how far it reaches into a zone, at most [maxStepPx].
+ */
+internal fun homeDragAutoScroll(
+    itemTopPx: Float,
+    itemSizePx: Int,
+    viewportStartPx: Int,
+    viewportEndPx: Int,
+    edgePx: Float,
+    maxStepPx: Float,
+): Float {
+    if (edgePx <= 0f || maxStepPx <= 0f) return 0f
+    val up = ((viewportStartPx + edgePx) - itemTopPx) / edgePx
+    val down = ((itemTopPx + itemSizePx) - (viewportEndPx - edgePx)) / edgePx
+    val toStart = up.coerceIn(0f, 1f)
+    val toEnd = down.coerceIn(0f, 1f)
+    return (toEnd - toStart) * maxStepPx
+}
+
 /** Favourite stops with a position (own or from the catalog) for the map's star markers. */
 internal fun homeStarStops(favs: List<Favorite>, catalog: List<CatalogStopUi>): List<CatalogStopUi> {
     val byId = if (catalog.isEmpty()) emptyMap() else catalog.associateBy { it.bsId }

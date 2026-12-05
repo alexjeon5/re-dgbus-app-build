@@ -319,4 +319,36 @@ class HomeLogicTest {
         assertEquals(HomeDragStep(0, 300f), homeDragStep(300f, 200, 0))
         assertEquals(HomeDragStep(0, 0f), homeDragStep(0f, 200, 200))
     }
+
+    @Test
+    fun autoScrollIsZeroClearOfTheEdges() {
+        // viewport 0..1000, 100 px edge zones: a 200 px row between 100 and 700 does not scroll
+        assertEquals(0f, homeDragAutoScroll(100f, 200, 0, 1000, 100f, 20f))
+        assertEquals(0f, homeDragAutoScroll(700f, 200, 0, 1000, 100f, 20f))
+    }
+
+    @Test
+    fun autoScrollGrowsTowardsTheStartAndTheEnd() {
+        assertEquals(-10f, homeDragAutoScroll(50f, 200, 0, 1000, 100f, 20f))
+        assertEquals(10f, homeDragAutoScroll(750f, 200, 0, 1000, 100f, 20f))
+    }
+
+    @Test
+    fun autoScrollIsClampedPastTheViewport() {
+        assertEquals(-20f, homeDragAutoScroll(0f, 200, 0, 1000, 100f, 20f))
+        assertEquals(-20f, homeDragAutoScroll(-300f, 200, 0, 1000, 100f, 20f))
+        assertEquals(20f, homeDragAutoScroll(900f, 200, 0, 1000, 100f, 20f))
+        assertEquals(20f, homeDragAutoScroll(1400f, 200, 0, 1000, 100f, 20f))
+    }
+
+    @Test
+    fun autoScrollWithoutAnEdgeZoneOrStepStaysStill() {
+        assertEquals(0f, homeDragAutoScroll(-50f, 200, 0, 1000, 0f, 20f))
+        assertEquals(0f, homeDragAutoScroll(900f, 200, 0, 1000, 100f, 0f))
+    }
+
+    @Test
+    fun autoScrollInAViewportWithTheRowFillingBothZonesCancelsOut() {
+        assertEquals(0f, homeDragAutoScroll(0f, 300, 0, 300, 100f, 20f))
+    }
 }

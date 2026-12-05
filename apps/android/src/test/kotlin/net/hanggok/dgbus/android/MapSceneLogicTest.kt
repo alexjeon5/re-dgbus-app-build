@@ -372,6 +372,15 @@ class MapSceneLogicTest {
     }
 
     @Test
+    fun theRefitWindowIsOneFixedSpanFromTheRouteFit() {
+        // The window is armed once by the route fit; viewport refits inside it re-use the same deadline (no re-arm).
+        val until = refitUntil(10_000L)
+        assertTrue(refitWanted(until, 10_000L + 150L, routeOpen = true, followedId = null))
+        assertTrue(refitWanted(until, 10_000L + 1_000L, routeOpen = true, followedId = null))
+        assertFalse(refitWanted(until, 10_000L + REFIT_WINDOW_MS + 1, routeOpen = true, followedId = null))
+    }
+
+    @Test
     fun aDragClearsTheRefitWindow() {
         assertFalse(refitWanted(0L, 0L, routeOpen = true, followedId = null))
         assertFalse(refitWanted(0L, 10_500L, routeOpen = true, followedId = null))

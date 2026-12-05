@@ -63,6 +63,8 @@ final class MapSceneModel: ObservableObject {
     @Published var insets = ViewInsets.zero
     @Published var fit: MapFit?
     @Published var followedId: String?
+    /// Bus picked in the home peek card strip (web `S.selAroundId`): its marker is highlighted like a followed bus.
+    @Published var selAroundId: String?
     /// The user dragged the map while a bus was followed: the camera stays where the user put it.
     @Published var followDragged = false {
         didSet {
@@ -153,8 +155,8 @@ enum SceneBuilder {
         return v.lowFloor ? base + " 저상" : base
     }
 
-    static func buses(_ vehicles: [VehiclePos], followed: String?, activeDir: String? = nil,
-                      circular: Bool = false) -> [MapBus] {
+    static func buses(_ vehicles: [VehiclePos], followed: String?, selected: String? = nil,
+                      activeDir: String? = nil, circular: Bool = false) -> [MapBus] {
         vehicles.compactMap { v in
             guard let lat = v.lat, let lng = v.lng else { return nil }
             let fresh = freshness(v)
@@ -162,7 +164,7 @@ enum SceneBuilder {
             let other = activeDir != nil && !circular && v.moveDir != nil && v.moveDir != activeDir
             return MapBus(id: v.id, routeId: v.routeId, routeNo: v.routeNo, label: label(v), lat: lat, lng: lng, heading: v.heading,
                           region: v.region, express: v.express, stopLevel: v.stopLevel,
-                          highlighted: v.id == followed, dimmed: other && v.id != followed,
+                          highlighted: v.id == followed || v.id == selected, dimmed: other && v.id != followed,
                           stale: fresh != .live, speedKmh: v.speedKmh, distM: v.distM)
         }
     }

@@ -197,8 +197,9 @@ fun viewportChanged(prev: ViewportKey?, now: ViewportKey): Boolean =
     prev != null && prev.viewW > 0 && prev.viewH > 0 && now.viewW > 0 && now.viewH > 0 && prev != now
 
 /**
- * Whether a viewport change refits the route (web `S.refit`): inside the window of the last fit, the route is
- * still displayed, no bus is followed (the follow owns the camera) and the user has not dragged ([untilMs] 0 = cleared).
+ * Whether a viewport change refits the route (web `S.refit`): inside the one window opened by the route fit (a refit
+ * does not extend it), the route is still displayed, no bus is followed (the follow owns the camera) and the user
+ * has not dragged ([untilMs] 0 = cleared).
  */
 fun refitWanted(untilMs: Long, nowMs: Long, routeOpen: Boolean, followedId: String?): Boolean =
     routeOpen && followedId == null && untilMs > 0L && nowMs <= untilMs

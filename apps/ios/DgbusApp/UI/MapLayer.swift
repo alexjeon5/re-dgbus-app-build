@@ -83,7 +83,7 @@ struct MapLayer: View {
     private var buses: [MapBus] {
         if let r = model.route { return r.buses }
         if model.stop != nil { return [] }
-        return SceneBuilder.buses(home.state.vehicles, followed: nil)
+        return SceneBuilder.buses(home.state.vehicles, followed: nil, selected: model.selAroundId)
     }
 
     /// Active motion replay provider: route motion when a route is open, else home motion.

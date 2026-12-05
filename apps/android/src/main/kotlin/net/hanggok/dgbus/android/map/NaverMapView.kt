@@ -458,8 +458,8 @@ fun NaverMapView(
         fitRouteBounds(map, bounds, fit, idleGate, density)
     }
 
-    // Rotation, keyboard or sheet height change while the route is fitted (web `S.refit`): fit it again for 1.5 s
-    // after the last change, unless a bus is followed or the user dragged.
+    // Rotation, keyboard or sheet height change while the route is fitted (web `S.refit`): fit it again within the
+    // 1.5 s window opened by the route fit (a refit does not extend it), unless a bus is followed or the user dragged.
     val effForRefit = if (viewW > 0 && viewH > 0) effectiveInsets(rawInsets, viewW, viewH) else MapInsetsPx.Zero
     val viewport = ViewportKey(viewW, viewH, effForRefit.left, effForRefit.top, effForRefit.right, effForRefit.bottom)
     LaunchedEffect(naverMap, viewport) {
@@ -474,7 +474,6 @@ fun NaverMapView(
         delay(REFIT_DELAY_MS)
         val bounds = fit.refitBounds ?: return@LaunchedEffect
         if (!wanted()) return@LaunchedEffect
-        fit.refitUntilMs = refitUntil(System.currentTimeMillis())
         fitRouteBounds(map, bounds, fit, idleGate, density)
     }
 

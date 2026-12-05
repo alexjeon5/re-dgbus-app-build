@@ -12,6 +12,10 @@ struct HomeAroundView: View {
     @EnvironmentObject private var router: Router
     @EnvironmentObject private var mapModel: MapSceneModel
     @EnvironmentObject private var location: LocationModel
+    /// Card the strip is scrolled to (leading edge); picks the map's selected bus (web `setSelAround`).
+    @State private var stripId: String?
+    /// Bus kept selected while a re-sort moves its card: scroll events are ignored until the strip is back on it.
+    @State private var restoringId: String?
 
     private var nearStopChips: [StopSummary] {
         home.state.nearChips.isEmpty ? home.state.nearbyStops : home.state.nearChips
@@ -41,6 +45,10 @@ struct HomeAroundView: View {
         home.state.zoomed || home.state.mode == .zoom
     }
 
+    private var stripShown: Bool {
+        peek && !isZoomedOut && !home.state.rows.isEmpty
+    }
+
     private var combinedAroundMessage: String {
         var parts: [String] = []
         let base = home.state.aroundMessage.isEmpty ? home.state.message : home.state.aroundMessage
@@ -57,6 +65,16 @@ struct HomeAroundView: View {
     var body: some View {
         if peek {
             peekCards
+                .onChange(of: stripShown) { _, shown in
+                    if !shown { clearSelection() }
+                }
+                .onChange(of: home.state.rows.map(\.id)) { old, ids in
+                    keepSelection(old: old, ids: ids)
+                }
+                .onChange(of: stripId) { _, id in
+                    stripScrolled(to: id)
+                }
+                .onDisappear { clearSelection() }
         } else {
             fullBody
         }
@@ -117,13 +135,15 @@ struct HomeAroundView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 12) {
                         ForEach(home.state.rows) { row in
-                            AroundBusCard(row: row, layers: layers.state) {
+                            AroundBusCard(row: row, layers: layers.state,
+                                          selected: row.id == mapModel.selAroundId) {
                                 openAroundVehicle(row.vehicle)
                             }
                         }
                     }
                     .scrollTargetLayout()
                 }
+                .scrollPosition(id: $stripId, anchor: .leading)
                 .scrollTargetBehavior(.viewAligned)
                 .contentMargins(.horizontal, 14, for: .scrollContent)
                 .padding(.bottom, 8)
@@ -364,6 +384,41 @@ struct HomeAroundView: View {
         }
     }
 
+    // MARK: peek strip selection (web `setSelAround`, `renderAroundCards` re-sort handling)
+
+    private func clearSelection() {
+        restoringId = nil
+        stripId = nil
+        if mapModel.selAroundId != nil { mapModel.selAroundId = nil }
+    }
+
+    private func stripScrolled(to id: String?) {
+        guard stripShown else { return }
+        if let target = restoringId {
+            if id == target { restoringId = nil }
+            return
+        }
+        guard let id, id != mapModel.selAroundId else { return }
+        mapModel.selAroundId = id
+    }
+
+    /// Rows re-sorted: the selected bus stays selected and its card is scrolled back into view.
+    private func keepSelection(old: [String], ids: [String]) {
+        guard let sel = mapModel.selAroundId else { return }
+        guard let now = ids.firstIndex(of: sel) else {
+            clearSelection()
+            return
+        }
+        guard old.firstIndex(of: sel) != now, stripId != sel else { return }
+        restoringId = sel
+        stripId = sel
+        // The last cards cannot always reach the leading edge; stop waiting for the strip after a moment.
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            if restoringId == sel { restoringId = nil }
+        }
+    }
+
     // MARK: navigation
 
     private func openAroundVehicle(_ vehicle: VehiclePos) {
@@ -397,6 +452,7 @@ private func aroundVisibleMeta(_ row: AroundRow, layers: MapLayersUi) -> String 
 private struct AroundBusCard: View {
     let row: AroundRow
     let layers: MapLayersUi
+    let selected: Bool
     let onTap: () -> Void
 
     private var meta: String { aroundVisibleMeta(row, layers: layers) }
@@ -449,13 +505,14 @@ private struct AroundBusCard: View {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: Tokens.radiusBlock, style: .continuous)
-                    .stroke(Tokens.line, lineWidth: 1.5)
+                    .stroke(selected ? Tokens.fg : Tokens.line, lineWidth: selected ? 2 : 1.5)
             )
-            .opacity(row.trend == .away ? 0.6 : 1)
+            .opacity(row.trend == .away && !selected ? 0.6 : 1)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(accessibilityText)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
