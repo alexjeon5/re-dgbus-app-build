@@ -199,7 +199,7 @@ struct RootView: View {
             return ViewInsets(top: 0, right: 0, bottom: 0, left: Double(safe.leading) + 12 + width + 12)
         }
         let sheet = snap.height(in: size.height)
-        return ViewInsets(top: 0, right: 0, bottom: Double(sheet + 8 + safe.bottom), left: 0)
+        return ViewInsets(top: 0, right: 0, bottom: Double(sheet + safe.bottom), left: 0)
     }
 
     private var panelCount: Int {
@@ -207,8 +207,7 @@ struct RootView: View {
     }
 
     private func currentSheetBottomSpace(size: CGSize) -> CGFloat {
-        let h = liveSheetHeight > 0 ? liveSheetHeight : snap.height(in: size.height)
-        return h + 8
+        liveSheetHeight > 0 ? liveSheetHeight : snap.height(in: size.height)
     }
 
     // MARK: pieces
@@ -416,8 +415,6 @@ struct RootView: View {
                 phoneContent
             }
             .frame(maxWidth: Tokens.phoneMax * 1.4)
-            .padding(.horizontal, 8)
-            .padding(.bottom, 8)
             .frame(maxWidth: .infinity)
         }
     }

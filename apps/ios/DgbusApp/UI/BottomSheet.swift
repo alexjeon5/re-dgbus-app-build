@@ -48,7 +48,14 @@ struct BottomSheet<Content: View>: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .frame(height: current)
-        .contentPanel(cornerRadius: 28)
+        // Web phone sheet: full width, top corners only, flush with the screen bottom (fills the home-indicator area).
+        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28, style: .continuous))
+        .background(alignment: .top) {
+            UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28, style: .continuous)
+                .fill(Tokens.bg)
+                .shadow(color: .black.opacity(0.14), radius: 12, y: -2)
+                .ignoresSafeArea(edges: .bottom)
+        }
         .animation(dragging || reduceMotion ? nil : .spring(duration: 0.30, bounce: 0.08), value: snap)
         .onChange(of: current, initial: true) { _, h in
             onHeightChange?(h, dragging)
