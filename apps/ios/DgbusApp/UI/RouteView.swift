@@ -188,6 +188,9 @@ private struct RouteContent: View {
             mapModel.follow = { id in
                 store.send(.followVehicle(store.state.followedId == id ? nil : id))
             }
+            mapModel.unfollow = {
+                if store.state.followedId != nil { store.send(.followVehicle(nil)) }
+            }
             routeMotion = env.backend.motionRoute(routeId: routeId)
             if !observingLocation {
                 observingLocation = true
@@ -255,6 +258,7 @@ private struct RouteContent: View {
             mapModel.rideTargetBsId = nil
             mapModel.nearPinBsId = nil
             mapModel.follow = nil
+            mapModel.unfollow = nil
         }
     }
 
@@ -543,11 +547,13 @@ private struct RouteContent: View {
         guard let id = store.state.followedId, !id.isEmpty else { return }
         requestNotifAuthOnce()
         rideStore.send(.rideStart(vehicleId: id))
+        mapModel.kick = FollowKick(keepZoom: false)
     }
 
     private func acceptRidePrompt() {
         requestNotifAuthOnce()
         rideStore.send(.rideAccept)
+        mapModel.kick = FollowKick(keepZoom: false)
     }
 
     private func requestNotifAuthOnce() {
@@ -557,10 +563,12 @@ private struct RouteContent: View {
     }
 
     private func openStop(bsId: String, lat: Double? = nil, lng: Double? = nil) {
+        // Web `focusStop`: the follow is dropped, then the stop is centred at zoom 16 (in only).
+        if store.state.followedId != nil { store.send(.followVehicle(nil)) }
         if let lat, let lng {
-            router.focusMap(lat: lat, lng: lng, zoom: 17)
+            router.focusMap(lat: lat, lng: lng, zoom: MapCamera.followMinZoom)
         } else if let coord = stopCoordinate(bsId: bsId) {
-            router.focusMap(lat: coord.lat, lng: coord.lng, zoom: 17)
+            router.focusMap(lat: coord.lat, lng: coord.lng, zoom: MapCamera.followMinZoom)
         }
         router.push(.stop(bsId))
     }

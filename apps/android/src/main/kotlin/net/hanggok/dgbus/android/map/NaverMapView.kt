@@ -73,7 +73,6 @@ import net.hanggok.dgbus.store.CatalogStopUi
 import androidx.compose.runtime.withFrameNanos
 import kotlin.math.abs
 import kotlin.math.floor
-import kotlin.math.max
 import kotlin.math.roundToInt
 
 data class LatLngD(val lat: Double, val lng: Double)
@@ -130,7 +129,6 @@ const val NAVER_LOAD_FAILED_MESSAGE = "네이버 지도를 불러오지 못했�
 
 private val DefaultDaeguCenter = LatLngD(35.8714, 128.6014)
 private const val DefaultZoom = 13.0
-private const val FocusZoom = 15.0
 private const val FitPaddingDp = 40
 
 internal fun shouldForwardCameraIdle(firstIdleConsumed: Boolean, programmatic: Boolean): Boolean =
@@ -144,6 +142,13 @@ private class CameraIdleGate {
 /** Finger on the map: the follow pan waits (web: no pull while touching). */
 private class TouchState {
     var down = false
+}
+
+/** One gesture on the map: where it started, so a drag can be told from a pinch (web: only a drag releases). */
+private class GestureState {
+    var startTarget: LatLng? = null
+    var startZoom = 0.0
+    var multiTouch = false
 }
 
 private class FitState {
@@ -238,6 +243,8 @@ fun NaverMapView(
     var popover by remember(mapView) { mutableStateOf<ClusterPopoverState?>(null) }
     val idleGate = remember(mapView) { CameraIdleGate() }
     val touch = remember(mapView) { TouchState() }
+    val gesture = remember(mapView) { GestureState() }
+    val currentMap by rememberUpdatedState(naverMap)
     val fit = remember(mapView) { FitState() }
     val wake = remember(mapView) { Channel<Unit>(Channel.CONFLATED) }
     val reducedMotion = remember(context) {
@@ -316,7 +323,9 @@ fun NaverMapView(
             mapView.getMapAsync { map ->
                 if (destroyed) return@getMapAsync
                 val initial = currentCenter ?: DefaultDaeguCenter
-                val initialZoom = if (currentCenter != null) FocusZoom else DefaultZoom
+                val initialZoom = if (currentCenter != null) {
+                    focusZoom(DefaultZoom, currentScene.centerMinZoom, currentScene.centerKeepZoom)
+                } else DefaultZoom
                 map.cameraPosition = CameraPosition(LatLng(initial.lat, initial.lng), initialZoom)
                 // The web keeps the bright map in dark mode too: markers use a fixed palette.
                 map.mapType = NaverMap.MapType.Basic
@@ -334,7 +343,10 @@ fun NaverMapView(
                 map.addOnCameraChangeListener { reason, _ ->
                     if (reason == CameraUpdate.REASON_GESTURE) {
                         idleGate.programmaticMove = false
-                        currentScene.effective()?.onUserMove?.invoke()
+                        // Only a pan releases the camera from the bus; a pinch/zoom does not (web: dragstart).
+                        if (gestureReleasesFollow(map, gesture, density)) {
+                            currentScene.effective()?.onUserMove?.invoke()
+                        }
                     }
                     val z = floor(map.cameraPosition.zoom).toInt()
                     if (z != zoomInt) zoomInt = z
@@ -416,10 +428,10 @@ fun NaverMapView(
             lastAppliedCenter = target
             lastRecenterRequest = scene.recenterRequest
             idleGate.programmaticMove = true
-            map.moveCamera(
-                CameraUpdate.scrollAndZoomTo(LatLng(target.lat, target.lng), max(map.cameraPosition.zoom, FocusZoom))
-                    .animate(CameraAnimation.Easing),
-            )
+            val zoom = focusZoom(map.cameraPosition.zoom, scene.centerMinZoom, scene.centerKeepZoom)
+            val update = CameraUpdate.scrollAndZoomTo(LatLng(target.lat, target.lng), zoom)
+            val ms = scene.centerAnimMs
+            map.moveCamera(if (ms != null) update.animate(CameraAnimation.Easing, ms) else update.animate(CameraAnimation.Easing))
         }
     }
 
@@ -470,6 +482,8 @@ fun NaverMapView(
         var lastCluster = 0L
         var lastFollow = 0L
         var lastPan: LatLng? = null
+        var lastKey: FollowKey? = null
+        var kick: FollowKick? = null
         while (isActive) {
             if (idle >= IDLE_FRAMES || !overlays.hasBuses && !overlays.hasPulse) {
                 val signalled = withTimeoutOrNull(STYLE_TICK_MS) { wake.receive(); true } == true
@@ -491,6 +505,35 @@ fun NaverMapView(
             }
             val l = currentLayer
             val followed = l?.followedId
+            // Follow start (web `setFollow`): jump to the bus at once, zoom in to 16, even if it never moves. It waits
+            // for the bus position (up to 10 s) when the bus is not in the scene yet.
+            val key = FollowKey(followed, l != null && l.followCamera && followed != null)
+            if (followKickWanted(lastKey, key)) {
+                kick = FollowKick(key.id!!, l?.followKeepZoom == true, now)
+                lastPan = null
+            }
+            lastKey = key
+            val pending = kick
+            if (pending != null) {
+                val pos = overlays.vehiclePos(pending.id)
+                when (followKickStep(pending, if (key.camera) followed else null, pos != null, now)) {
+                    KickStep.Run -> {
+                        kick = null
+                        if (pos != null) {
+                            lastFollow = now
+                            lastPan = pos
+                            idleGate.programmaticMove = true
+                            map.moveCamera(
+                                CameraUpdate.scrollAndZoomTo(
+                                    pos, focusZoom(map.cameraPosition.zoom, FocusZooms.BUS, pending.keepZoom),
+                                ),
+                            )
+                        }
+                    }
+                    KickStep.Wait -> active = true
+                    KickStep.None -> kick = null
+                }
+            }
             if (l != null && l.followCamera && followed != null) {
                 active = true
                 if (followDue(now, lastFollow, touch.down)) {
@@ -518,7 +561,18 @@ fun NaverMapView(
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
-                        touch.down = event.changes.any { it.pressed }
+                        val pressed = event.changes.count { it.pressed }
+                        if (pressed > 0 && !touch.down) {
+                            // A finger lands: remember where the gesture starts and stop a running follow pan at once.
+                            currentMap?.let { m ->
+                                gesture.startTarget = m.cameraPosition.target
+                                gesture.startZoom = m.cameraPosition.zoom
+                                gesture.multiTouch = false
+                                if (currentLayer?.followCamera == true) runCatching { m.cancelTransitions() }
+                            }
+                        }
+                        if (pressed > 1) gesture.multiTouch = true
+                        touch.down = pressed > 0
                     }
                 }
             },
@@ -535,6 +589,19 @@ fun NaverMapView(
             )
         }
     }
+}
+
+/** Whether the gesture the camera is in the middle of is a pan (not a pinch) that moved far enough to release. */
+private fun gestureReleasesFollow(map: NaverMap, gesture: GestureState, density: Float): Boolean {
+    val start = gesture.startTarget ?: return true
+    return runCatching {
+        val cam = map.cameraPosition
+        val proj = map.projection
+        val a = proj.toScreenLocation(start)
+        val b = proj.toScreenLocation(cam.target)
+        val movedDp = kotlin.math.hypot((a.x - b.x).toDouble(), (a.y - b.y).toDouble()) / density
+        shouldReleaseFollow(gesture.multiTouch, cam.zoom - gesture.startZoom, movedDp)
+    }.getOrDefault(true)
 }
 
 /** Visible view (padding area included) grown by 25 %: buses outside it skip `setPosition`. */

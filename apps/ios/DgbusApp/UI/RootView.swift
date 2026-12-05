@@ -74,10 +74,7 @@ struct RootView: View {
             ForEach(clusterBuses ?? []) { bus in
                 Button(clusterBusTitle(bus)) {
                     clusterBuses = nil
-                    router.focusMap(lat: bus.lat, lng: bus.lng, zoom: 16)
-                    if let id = bus.routeId {
-                        router.push(.route(id, routeNo: bus.routeNo))
-                    }
+                    openRouteFollowing(bus)
                 }
             }
             Button("닫기", role: .cancel) { clusterBuses = nil }
@@ -112,11 +109,15 @@ struct RootView: View {
             mapModel.onBusTap = { b in
                 if mapModel.route != nil {
                     mapModel.follow?(b.id)
-                } else if let id = b.routeId {
-                    router.push(.route(id, routeNo: b.routeNo))
+                } else {
+                    openRouteFollowing(b)
                 }
             }
-            mapModel.onStopTap = { id in router.push(.stop(id)) }
+            mapModel.onStopTap = { id in
+                // Opening a stop from the open route drops the follow (web `focusStop`).
+                if mapModel.followedId != nil { mapModel.unfollow?() }
+                router.push(.stop(id))
+            }
             mapModel.onClusterTap = { buses in clusterBuses = buses }
         }
         .onDisappear {
@@ -150,6 +151,15 @@ struct RootView: View {
             let lng = pos?.lng ?? c.longitude
             router.focusMap(lat: lat, lng: lng, zoom: 15)
         }
+    }
+
+    /// Home bus tap / cluster pick: open its route and follow that bus without changing the zoom (web `goRoute`).
+    @MainActor
+    private func openRouteFollowing(_ bus: MapBus) {
+        guard let id = bus.routeId else { return }
+        mapModel.armKeepZoomFollow(bus.id)
+        env.backend.routeStore(routeId: id, routeNo: bus.routeNo).send(.followVehicle(bus.id))
+        router.push(.route(id, routeNo: bus.routeNo))
     }
 
     private func clusterBusTitle(_ bus: MapBus) -> String {
@@ -302,30 +312,45 @@ struct RootView: View {
         }
     }
 
-    /// "다시 따라가기" for the bus the user dragged away from (web `offerRefollow`).
+    /// Chip above the sheet: "다시 따라가기" for the bus the user dragged away from (web `offerRefollow`, 30 s),
+    /// or "내 위치 따라가기" after a drag on home with the follow-me setting on.
     @ViewBuilder
     private func followChip(wide: Bool, size: CGSize) -> some View {
-        if mapModel.followDragged, let id = mapModel.followedId, let b = mapModel.route?.buses.first(where: { $0.id == id }) {
-            let sheetTop = currentSheetBottomSpace(size: size)
-            let roomAboveSheet = size.height - sheetTop
-            if wide || roomAboveSheet >= 64 {
-                VStack {
-                    Spacer()
-                    Button { mapModel.followDragged = false } label: {
-                        Text("다시 따라가기 · \(b.routeNo) \(b.label)")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(Tokens.fg)
-                            .lineLimit(1)
-                            .padding(.horizontal, 16).frame(minHeight: Tokens.touch)
-                            .glassSurface(cornerRadius: Tokens.touch / 2, interactive: true)
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.horizontal, wide ? 12 : 68)
-                    .padding(.bottom, wide ? 12 : sheetTop + 12)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.leading, wide ? CGFloat(mapModel.insets.left) : 0)
+        if mapModel.followDragged, mapModel.refollowChip, let id = mapModel.followedId,
+           let b = mapModel.route?.buses.first(where: { $0.id == id }) {
+            mapChip("다시 따라가기 · \(b.routeNo) \(b.label)", wide: wide, size: size) {
+                mapModel.followDragged = false
             }
+        } else if mapModel.meTrackPaused, layers.state[.followMe], mapModel.route == nil, mapModel.stop == nil,
+                  let c = location.coordinate {
+            mapChip("내 위치 따라가기", wide: wide, size: size) {
+                mapModel.meTrackPaused = false
+                router.focusMap(lat: c.latitude, lng: c.longitude, zoom: MapCamera.followMinZoom)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func mapChip(_ title: String, wide: Bool, size: CGSize, action: @escaping () -> Void) -> some View {
+        let sheetTop = currentSheetBottomSpace(size: size)
+        let roomAboveSheet = size.height - sheetTop
+        if wide || roomAboveSheet >= 64 {
+            VStack {
+                Spacer()
+                Button(action: action) {
+                    Text(title)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Tokens.fg)
+                        .lineLimit(1)
+                        .padding(.horizontal, 16).frame(minHeight: Tokens.touch)
+                        .glassSurface(cornerRadius: Tokens.touch / 2, interactive: true)
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, wide ? 12 : 68)
+                .padding(.bottom, wide ? 12 : sheetTop + 12)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.leading, wide ? CGFloat(mapModel.insets.left) : 0)
         }
     }
 
@@ -351,6 +376,7 @@ struct RootView: View {
     @MainActor
     private func locate() {
         if let c = location.coordinate {
+            mapModel.meTrackPaused = false
             router.focusMap(lat: c.latitude, lng: c.longitude, zoom: 16)
             home.send(.backToMe)
         } else if location.denied {

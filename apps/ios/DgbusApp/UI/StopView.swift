@@ -440,7 +440,8 @@ private struct StopContent: View {
         let id = effectiveBsId
         let first = mapModel.stop?.bsId != id
         mapModel.stop = MapPlace(bsId: id, name: store.state.name, lat: lat, lng: lng)
-        if first { router.focusMap(lat: lat, lng: lng, zoom: 17) }
+        // From a route list the stop is centred at 16 (web `focusStop`), otherwise at 17 (`openCatalogStop`).
+        if first { router.focusMap(lat: lat, lng: lng, zoom: routeContextId == nil ? 17 : MapCamera.followMinZoom) }
     }
 
     private func recordRecentIfNeeded() {

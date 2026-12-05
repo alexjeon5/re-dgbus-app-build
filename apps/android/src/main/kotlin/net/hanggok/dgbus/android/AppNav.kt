@@ -137,7 +137,9 @@ private fun MainAppShell(dgbus: Dgbus) {
     }
     LaunchedEffect(startPos) {
         val p = startPos ?: return@LaunchedEffect
-        if (scene.recenterRequest == 0 && vm.mapFocus.value == null) scene.focus(p.lat, p.lng)
+        if (scene.recenterRequest == 0 && vm.mapFocus.value == null) {
+            scene.focus(p.lat, p.lng, minZoom = startZoomOf(p.source))
+        }
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -211,6 +213,9 @@ private fun PaneContent(
                     vm = vm,
                     favorites = dgbus.favorites,
                     onOpenRoute = { routeId, routeNo -> vm.push(Dest.Route(routeId, routeNo)) },
+                    onOpenVehicleRoute = { routeId, routeNo, vehicleId ->
+                        vm.push(Dest.Route(routeId, routeNo, followVehicleId = vehicleId))
+                    },
                     onOpenStop = { bsId -> vm.push(Dest.Stop(bsId)) },
                     onOpenSearch = { vm.push(Dest.Search) },
                     onOpenSettings = { vm.push(Dest.Settings) },
@@ -283,6 +288,7 @@ private fun HomeDestination(
     vm: NavViewModel,
     favorites: FavoritesStore,
     onOpenRoute: (String, String?) -> Unit,
+    onOpenVehicleRoute: (String, String?, String) -> Unit,
     onOpenStop: (String) -> Unit,
     onOpenSearch: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -299,6 +305,7 @@ private fun HomeDestination(
         store = homeStore,
         favorites = favorites,
         onOpenRoute = onOpenRoute,
+        onOpenVehicleRoute = onOpenVehicleRoute,
         onOpenStop = onOpenStop,
         onOpenSearch = onOpenSearch,
         onOpenSettings = onOpenSettings,
@@ -317,6 +324,7 @@ private fun RouteDestination(
 ) {
     val routeStore = remember(vm, routeId) { vm.routeStore(routeId, routeNo) }
     val focus by vm.routeFocus.collectAsStateWithLifecycle()
+    val follow by vm.routeFollow.collectAsStateWithLifecycle()
     LifecycleStartEffect(vm, routeId) {
         vm.acquireRoute(routeId, routeNo)
         onStopOrDispose {
@@ -334,6 +342,8 @@ private fun RouteDestination(
         },
         focusStop = focus?.takeIf { it.routeId == routeId },
         onFocusConsumed = { focus?.let { vm.clearRouteFocus(it.seq) } },
+        followRequest = follow?.takeIf { it.routeId == routeId },
+        onFollowConsumed = { seq -> vm.clearRouteFollow(seq) },
     )
 }
 

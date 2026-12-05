@@ -89,6 +89,8 @@ fun HomeScreen(
     onOpenStop: (bsId: String) -> Unit,
     onOpenSearch: () -> Unit,
     onOpenSettings: () -> Unit,
+    /** A bus tapped on home: open its route and follow that bus (keeping the zoom). */
+    onOpenVehicleRoute: (routeId: String, routeNo: String?, vehicleId: String) -> Unit = { id, no, _ -> onOpenRoute(id, no) },
     mapFocus: MapFocus? = null,
     onClearMapFocus: () -> Unit = {},
 ) {
@@ -208,10 +210,11 @@ fun HomeScreen(
             // The silent start must not pull the map away from a stop the user just opened from search.
             if (announce || focusNow == null) {
                 onClearMapFocus()
-                scene.focus(f.lat, f.lng)
+                scene.focus(f.lat, f.lng, minZoom = FocusZooms.ME)
             }
         } else if (trackingNow) {
-            scene.focus(f.lat, f.lng)
+            // Web `onFix`: a plain pan to me (500 ms ease-out), the zoom stays.
+            scene.focus(f.lat, f.lng, keepZoom = true, animMs = ME_PAN_MS)
         }
     }
 
@@ -220,7 +223,7 @@ fun HomeScreen(
         trackPaused = false
         onClearMapFocus()
         store.backToMe()
-        scene.focus(f.lat, f.lng)
+        scene.focus(f.lat, f.lng, minZoom = FocusZooms.ME)
     }
 
     fun onLocateClick() {
@@ -241,7 +244,7 @@ fun HomeScreen(
     val initialFocus = remember { mapFocus }
     LaunchedEffect(Unit) {
         if (initialFocus != null) {
-            scene.focus(initialFocus.lat, initialFocus.lng)
+            scene.focus(initialFocus.lat, initialFocus.lng, minZoom = FocusZooms.CATALOG_STOP)
             store.setVisibleArea(VisibleArea(initialFocus.lat, initialFocus.lng, HOME_START_SCAN_R))
         } else {
             val start = try {
@@ -254,7 +257,7 @@ fun HomeScreen(
             val lat = start?.lat ?: MapDefaults.CENTER_LAT
             val lng = start?.lng ?: MapDefaults.CENTER_LNG
             if (start != null) startPos = LatLng(lat, lng)
-            scene.focus(lat, lng)
+            scene.focus(lat, lng, minZoom = startZoomOf(start?.source))
             store.setVisibleArea(VisibleArea(lat, lng, HOME_START_SCAN_R))
         }
         if (hasLocationPermission(context)) {
@@ -267,7 +270,7 @@ fun HomeScreen(
         val focus = mapFocus ?: return@LaunchedEffect
         if (focus.seq != appliedFocusSeq) {
             appliedFocusSeq = focus.seq
-            scene.focus(focus.lat, focus.lng)
+            scene.focus(focus.lat, focus.lng, minZoom = FocusZooms.CATALOG_STOP)
             store.setVisibleArea(VisibleArea(focus.lat, focus.lng, HOME_START_SCAN_R))
         }
     }
@@ -289,7 +292,9 @@ fun HomeScreen(
         }
     }
     val openers = HomeOpeners(route = onOpenRoute, routeByNo = routeByNo, stop = onOpenStop)
-    val openVehicle: (VehicleUi) -> Unit = { v -> v.routeId?.let { onOpenRoute(it, v.routeNo.takeIf { no -> no.isNotBlank() }) } }
+    val openVehicle: (VehicleUi) -> Unit = { v ->
+        v.routeId?.let { onOpenVehicleRoute(it, v.routeNo.takeIf { no -> no.isNotBlank() }, v.id) }
+    }
 
     // ---- sheet state ---------------------------------------------------------------------------
     var snapIndex by remember { mutableIntStateOf(HomeInitialSnap) }

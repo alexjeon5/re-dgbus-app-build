@@ -45,6 +45,7 @@ internal fun buildRouteScene(
     onVehicleTap: (VehicleUi) -> Unit,
     onStopTap: (String) -> Unit,
     onUserMove: () -> Unit,
+    followKeepZoom: Boolean = false,
 ): SceneLayer = SceneLayer(
     vehicles = state.vehicles,
     routeStops = activeStops(state),
@@ -62,6 +63,7 @@ internal fun buildRouteScene(
     insets = insets,
     fitRouteRequest = fitRequest,
     followCamera = followCamera && state.followedId != null,
+    followKeepZoom = followKeepZoom,
     onVehicleTap = onVehicleTap,
     onStopTap = onStopTap,
     onUserMove = onUserMove,

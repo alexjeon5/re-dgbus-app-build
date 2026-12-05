@@ -190,6 +190,61 @@ fun followDue(nowMs: Long, lastMs: Long, touching: Boolean): Boolean =
 /** Duration of one follow pan (web: duration 650 of the 700 ms tick). */
 const val FOLLOW_PAN_MS = 650L
 
+/** Duration of the pan that follows my own position on home (web `panTo(me, 500, easeOutCubic)`). */
+const val ME_PAN_MS = 500L
+
+// --- focus zoom / follow start / drag-vs-pinch (web follow.js `setFollow`, map.js dragstart) ---
+
+/** Zoom levels of a camera focus (plan: zoom IN only, never out unless the caller keeps the current zoom). */
+object FocusZooms {
+    const val BUS = 16.0
+    const val ME = 16.0
+    const val ROUTE_STOP = 16.0
+    const val CATALOG_STOP = 17.0
+    const val START_GPS = 15.0
+    const val START_IP = 13.0
+}
+
+/** Start zoom by where the start position came from ("gps" = a device fix, anything else = IP lookup). */
+fun startZoomOf(source: String?): Double = if (source == "gps") FocusZooms.START_GPS else FocusZooms.START_IP
+
+/** Zoom after a focus: [current] when [keepZoom], else at least [minZoom] (never zooms out). */
+fun focusZoom(current: Double, minZoom: Double, keepZoom: Boolean): Double =
+    if (keepZoom) current else maxOf(current, minZoom)
+
+/** What the follow camera is doing: which bus, and whether the camera (not only the highlight) follows it. */
+data class FollowKey(val id: String?, val camera: Boolean)
+
+/** The followed bus changed (none/other -> bus) or the released camera resumed: jump to the bus once. */
+fun followKickWanted(prev: FollowKey?, now: FollowKey): Boolean = now.id != null && now.camera && prev != now
+
+/** A pending jump to a followed bus; dropped after [FOLLOW_KICK_WAIT_MS] when the bus never shows up. */
+data class FollowKick(val id: String, val keepZoom: Boolean, val createdMs: Long)
+
+/** How long a jump waits for the bus position to become available (web: the route data, 10 s). */
+const val FOLLOW_KICK_WAIT_MS = 10_000L
+
+enum class KickStep { None, Wait, Run }
+
+/** Next step of the pending jump: run when the bus position is known, wait until then, drop (None) when stale. */
+fun followKickStep(kick: FollowKick?, followedId: String?, posKnown: Boolean, nowMs: Long): KickStep = when {
+    kick == null -> KickStep.None
+    kick.id != followedId -> KickStep.None
+    nowMs - kick.createdMs > FOLLOW_KICK_WAIT_MS -> KickStep.None
+    posKnown -> KickStep.Run
+    else -> KickStep.Wait
+}
+
+/** A map drag below this many dp is a touch jitter, not a release of the follow. */
+const val DRAG_RELEASE_DP = 8.0
+
+/** A zoom change above this (levels) during a gesture marks it as a pinch. */
+const val PINCH_ZOOM_EPS = 0.02
+
+/** A gesture releases the follow only when it is a pan: never a pinch (two fingers or the zoom changed). */
+fun shouldReleaseFollow(multiTouch: Boolean, zoomDelta: Double, movedDp: Double): Boolean =
+    !multiTouch && kotlin.math.abs(zoomDelta) < PINCH_ZOOM_EPS && movedDp >= DRAG_RELEASE_DP
+
 /** Web mercator metres per dp from the SDK's metres per physical pixel. */
 fun metersPerDp(metersPerPx: Double, density: Float): Double = metersPerPx * density
 

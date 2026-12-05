@@ -3,6 +3,7 @@ package net.hanggok.dgbus.android
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -51,6 +52,8 @@ data class SceneLayer(
     val fitRouteRequest: Int = 0,
     /** Camera follows [followedId] (700 ms ease); a user drag calls [onUserMove] and the screen clears it. */
     val followCamera: Boolean = false,
+    /** The next follow start keeps the current zoom (a route opened from a bus on home) instead of zooming in to 16. */
+    val followKeepZoom: Boolean = false,
     val onVehicleTap: (VehicleUi) -> Unit = {},
     val onStopTap: (String) -> Unit = {},
     val onCameraIdle: ((lat: Double, lng: Double, radiusM: Double) -> Unit)? = null,
@@ -73,8 +76,27 @@ class MapScene {
     var center by mutableStateOf<LatLngD?>(null)
     var recenterRequest by mutableIntStateOf(0)
 
-    /** Move the camera so the point sits in the middle of the VISIBLE (padded) area. */
-    fun focus(lat: Double, lng: Double) {
+    /** Zoom rule of the last [focus]: at least [centerMinZoom] (zoom in only), or the current zoom when [centerKeepZoom]. */
+    var centerMinZoom by mutableDoubleStateOf(FocusZooms.BUS)
+    var centerKeepZoom by mutableStateOf(false)
+
+    /** Animation length of the last [focus]; null = the SDK default. */
+    var centerAnimMs by mutableStateOf<Long?>(null)
+
+    /**
+     * Move the camera so the point sits in the middle of the VISIBLE (padded) area. Zoom goes in to [minZoom] and
+     * never out, unless [keepZoom] (then the current zoom stays). [animMs] sets the pan length (null = SDK default).
+     */
+    fun focus(
+        lat: Double,
+        lng: Double,
+        minZoom: Double = FocusZooms.BUS,
+        keepZoom: Boolean = false,
+        animMs: Long? = null,
+    ) {
+        centerMinZoom = minZoom
+        centerKeepZoom = keepZoom
+        centerAnimMs = animMs
         center = LatLngD(lat, lng)
         recenterRequest += 1
     }

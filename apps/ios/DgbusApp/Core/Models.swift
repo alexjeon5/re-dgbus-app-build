@@ -50,14 +50,17 @@ struct MapFocus: Equatable {
     let id: UUID
     let lat: Double
     let lng: Double
-    /// nil keeps the current zoom but never zooms out below 15.
+    /// Minimum zoom: the camera zooms in to it but never out (nil = 15). Ignored with `keepZoom`.
     let zoom: Double?
+    /// Centre only and keep the zoom the user has.
+    let keepZoom: Bool
 
-    init(lat: Double, lng: Double, zoom: Double? = nil) {
+    init(lat: Double, lng: Double, zoom: Double? = nil, keepZoom: Bool = false) {
         self.id = UUID()
         self.lat = lat
         self.lng = lng
         self.zoom = zoom
+        self.keepZoom = keepZoom
     }
 }
 

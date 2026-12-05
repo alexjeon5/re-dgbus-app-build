@@ -58,7 +58,23 @@ class NavViewModel(
     )
 
     fun push(dest: Dest) {
+        if (dest is Dest.Route && dest.followVehicleId != null) {
+            followSeq += 1
+            _routeFollow.value = RouteFollow(dest.id, dest.followVehicleId, followSeq)
+            updateNav(_nav.value.push(dest.copy(followVehicleId = null)))
+            return
+        }
         updateNav(_nav.value.push(dest))
+    }
+
+    private var followSeq = 0
+    private val _routeFollow = MutableStateFlow<RouteFollow?>(null)
+
+    /** A bus the route screen should follow once it shows it (a route opened from a bus on home). */
+    val routeFollow: StateFlow<RouteFollow?> = _routeFollow.asStateFlow()
+
+    fun clearRouteFollow(seq: Int) {
+        if (_routeFollow.value?.seq == seq) _routeFollow.value = null
     }
 
     fun pop(): Boolean {

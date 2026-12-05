@@ -74,6 +74,11 @@ struct MapLayer: View {
         location.coordinate.map { MapCoord(lat: $0.latitude, lng: $0.longitude) }
     }
 
+    /// Home "follow my location": setting on, no route or stop open, not paused by a drag.
+    private var trackingMe: Bool {
+        layers.state[.followMe] && model.route == nil && model.stop == nil && !model.meTrackPaused
+    }
+
     /// What to draw: the open route, else the open stop alone, else the buses around the map.
     private var buses: [MapBus] {
         if let r = model.route { return r.buses }
@@ -106,6 +111,9 @@ struct MapLayer: View {
                          fit: model.fit,
                          followedId: model.followedId,
                          followPaused: model.followDragged,
+                         followKeepZoom: model.followKeepZoomId != nil && model.followKeepZoomId == model.followedId,
+                         kick: model.kick,
+                         trackMe: trackingMe,
                          rideTargetBsId: model.rideTargetBsId,
                          nearPinBsId: model.nearPinBsId,
                          hoverBsId: model.hoverBsId,
@@ -115,8 +123,9 @@ struct MapLayer: View {
                          onBusTap: model.onBusTap,
                          onStopTap: model.onStopTap,
                          onClusterTap: model.onClusterTap,
-                         onUserDrag: { model.followDragged = true },
-                         onUserPan: { model.userPanned = true })
+                         onUserDrag: { model.userDragged(trackingMe: trackingMe) },
+                         onUserPan: { model.userPanned = true },
+                         onKickDone: { model.clearKeepZoomFollow() })
                 .id(mapReloadId)
             if let errorMessage = authObserver.errorMessage {
                 mapFailureBanner(message: errorMessage)
@@ -300,6 +309,9 @@ struct NaverMapView: UIViewRepresentable {
     let fit: MapFit?
     let followedId: String?
     let followPaused: Bool
+    let followKeepZoom: Bool
+    let kick: FollowKick?
+    let trackMe: Bool
     let rideTargetBsId: String?
     let nearPinBsId: String?
     let hoverBsId: String?
@@ -311,6 +323,7 @@ struct NaverMapView: UIViewRepresentable {
     let onClusterTap: ([MapBus]) -> Void
     let onUserDrag: () -> Void
     let onUserPan: () -> Void
+    let onKickDone: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -325,6 +338,9 @@ struct NaverMapView: UIViewRepresentable {
         map.moveCamera(NMFCameraUpdate(scrollTo: NMGLatLng(lat: MapMath.defaultLat, lng: MapMath.defaultLng),
                                        zoomTo: MapMath.defaultZoom))
         context.coordinator.map = map
+        let tracker = TouchTracker()
+        tracker.onChange = { [weak coordinator = context.coordinator] down in coordinator?.fingerChanged(down) }
+        map.addGestureRecognizer(tracker)
         context.coordinator.startDisplayLink()
         return map
     }
@@ -341,6 +357,8 @@ struct NaverMapView: UIViewRepresentable {
         c.onClusterTap = onClusterTap
         c.onUserDrag = onUserDrag
         c.onUserPan = onUserPan
+        c.onKickDone = onKickDone
+        c.trackMe = trackMe
         c.followedId = followedId
         c.followPaused = followPaused
         c.motion = motion
@@ -358,7 +376,7 @@ struct NaverMapView: UIViewRepresentable {
         }
         if let focus, c.lastFocusId != focus.id {
             c.lastFocusId = focus.id
-            let z = focus.zoom ?? max(map.cameraPosition.zoom, 15)
+            let z = MapCamera.focusZoom(current: map.cameraPosition.zoom, minZoom: focus.zoom, keepZoom: focus.keepZoom)
             map.moveCamera(NMFCameraUpdate(scrollTo: NMGLatLng(lat: focus.lat, lng: focus.lng), zoomTo: z))
         }
         if let fit, c.lastFitId != fit.id {
@@ -367,7 +385,11 @@ struct NaverMapView: UIViewRepresentable {
                                          northEast: NMGLatLng(lat: fit.north, lng: fit.east))
             map.moveCamera(NMFCameraUpdate(fit: bounds, padding: 40))
             Self.extraZoomStep(map, bounds: bounds, insets: eff)
+            // The fit may land after the follow started: centre on the bus again (zoom as the follow asked).
+            if followedId != nil { c.armKick(keepZoom: c.lastKickKeepZoom) }
         }
+        c.syncFollow(followedId: followedId, paused: followPaused, keepZoom: followKeepZoom, kick: kick)
+        c.followMeFix(map, me: me)
         c.scene = Coordinator.Scene(buses: buses, busStyle: busStyle, route: route, place: place,
                                     nearStops: nearStops, catalog: catalog, layers: layers,
                                     me: me.map { MapPoint(lat: $0.latitude, lng: $0.longitude) },
@@ -425,8 +447,26 @@ struct NaverMapView: UIViewRepresentable {
         var onClusterTap: ([MapBus]) -> Void = { _ in }
         var onUserDrag: () -> Void = {}
         var onUserPan: () -> Void = {}
+        var onKickDone: () -> Void = {}
         var followedId: String?
         var followPaused = false
+        var trackMe = false
+        /// A finger is on the map (web `S.mapTouched`).
+        private(set) var touching = false
+        private var followSynced = false
+        private var lastFollowedId: String?
+        private var lastFollowPaused = false
+        private var lastKickId: UUID?
+        private var lastMe: MapPoint?
+        private struct PendingKick { var keepZoom: Bool; var until: Date }
+        private var pendingKick: PendingKick?
+        private(set) var lastKickKeepZoom = false
+        /// Our own camera animation is running until this time (cancelled when a finger lands).
+        private var animatingUntil = Date.distantPast
+        private var gestureStartTarget: NMGLatLng?
+        private var gestureStartPoint: CGPoint?
+        private var gestureStartZoom = 0.0
+        private var gestureDragReported = false
         var insets = ViewInsets.zero
         var appliedInsets = ViewInsets.zero
         var lastFocusId: UUID?
@@ -577,6 +617,7 @@ struct NaverMapView: UIViewRepresentable {
                     renderBusesAndStopped(map)
                 }
             }
+            if pendingKick != nil { tryKick(map) }
             if nowMs - lastFollowMs >= MapMath.followIntervalMs {
                 lastFollowMs = nowMs
                 followCamera(map)
@@ -617,8 +658,102 @@ struct NaverMapView: UIViewRepresentable {
         func mapView(_ mapView: NMFMapView, cameraWillChangeByReason reason: Int, animated: Bool) {
             if reason == NMFMapChangedByGesture {
                 onUserPan()
-                if followedId != nil { onUserDrag() }
+                // Remember where the gesture started: only a drag (content moved, zoom unchanged)
+                // releases the camera from the bus, a pinch does not.
+                let t = mapView.cameraPosition.target
+                gestureStartTarget = t
+                gestureStartPoint = mapView.projection.point(from: t)
+                gestureStartZoom = mapView.cameraPosition.zoom
+                gestureDragReported = false
             }
+        }
+
+        func mapView(_ mapView: NMFMapView, cameraIsChangingByReason reason: Int) {
+            guard reason == NMFMapChangedByGesture, !gestureDragReported,
+                  let t = gestureStartTarget, let p0 = gestureStartPoint else { return }
+            let p1 = mapView.projection.point(from: t)
+            let moved = Double(hypot(p1.x - p0.x, p1.y - p0.y))
+            let dz = mapView.cameraPosition.zoom - gestureStartZoom
+            if MapCamera.isDrag(movedPoints: moved, zoomDelta: dz) {
+                gestureDragReported = true
+                onUserDrag()
+            }
+        }
+
+        // MARK: follow start / touch / follow my location
+
+        /// Follow start (web `setFollow`): a new followed bus, a resumed follow (chip) or an explicit kick
+        /// jumps to the bus as soon as its position is known.
+        func syncFollow(followedId: String?, paused: Bool, keepZoom: Bool, kick: FollowKick?) {
+            let first = !followSynced
+            followSynced = true
+            if followedId == nil {
+                pendingKick = nil
+            } else if followedId != lastFollowedId {
+                armKick(keepZoom: keepZoom)
+            } else if lastFollowPaused && !paused {
+                armKick(keepZoom: false)
+            }
+            lastFollowedId = followedId
+            lastFollowPaused = paused
+            if let kick, kick.id != lastKickId {
+                lastKickId = kick.id
+                if !first, followedId != nil { armKick(keepZoom: kick.keepZoom) }
+            }
+        }
+
+        func armKick(keepZoom: Bool) {
+            lastKickKeepZoom = keepZoom
+            pendingKick = PendingKick(keepZoom: keepZoom, until: Date().addingTimeInterval(MapCamera.kickWaitSeconds))
+        }
+
+        /// No animation, even for a parked bus; waits (up to 10 s) until the bus is in the scene.
+        @discardableResult
+        private func tryKick(_ map: NMFMapView) -> Bool {
+            guard let k = pendingKick else { return false }
+            if Date() > k.until {
+                pendingKick = nil
+                kickDone()
+                return false
+            }
+            guard !followPaused, let id = followedId, let b = scene.buses.first(where: { $0.id == id }) else { return false }
+            let pos = effectiveBusPosition(b)
+            let z = MapCamera.kickZoom(current: map.cameraPosition.zoom, keepZoom: k.keepZoom)
+            map.moveCamera(NMFCameraUpdate(scrollTo: NMGLatLng(lat: pos.lat, lng: pos.lng), zoomTo: z))
+            lastFollowPos = MapPoint(lat: pos.lat, lng: pos.lng)
+            animatingUntil = .distantPast
+            pendingKick = nil
+            kickDone()
+            return true
+        }
+
+        private func kickDone() {
+            DispatchQueue.main.async { [weak self] in self?.onKickDone() }
+        }
+
+        /// A finger on the map blocks the follow pans; landing on a running pan stops it (web `holdMap`).
+        func fingerChanged(_ down: Bool) {
+            touching = down
+            guard down, Date() < animatingUntil, let map else { return }
+            animatingUntil = .distantPast
+            let stop = NSSelectorFromString("cancelTransitions")
+            if map.responds(to: stop) {
+                _ = map.perform(stop)
+            } else {
+                map.moveCamera(NMFCameraUpdate(scrollTo: map.cameraPosition.target))
+            }
+        }
+
+        /// Home "follow my location" (web `onFix`): every new fix pans to me, 0.5 s ease-out, not while touching.
+        func followMeFix(_ map: NMFMapView, me: CLLocationCoordinate2D?) {
+            let p = me.map { MapPoint(lat: $0.latitude, lng: $0.longitude) }
+            defer { lastMe = p }
+            guard trackMe, let p, p != lastMe, !touching else { return }
+            let u = NMFCameraUpdate(scrollTo: NMGLatLng(lat: p.lat, lng: p.lng))
+            u.animation = .easeOut
+            u.animationDuration = 0.5
+            animatingUntil = Date().addingTimeInterval(0.5)
+            map.moveCamera(u)
         }
 
         func reportSoon() {
@@ -1080,12 +1215,15 @@ struct NaverMapView: UIViewRepresentable {
             }
         }
 
-        /// Follow camera: pan to the followed bus when it moved (web: every 700 ms, linear 650 ms).
+        /// Follow camera: pan to the followed bus when it moved (web: every 700 ms, linear 650 ms),
+        /// not while a finger is on the map. A pending follow-start jump goes first.
         private func followCamera(_ map: NMFMapView) {
+            if tryKick(map) { return }
             guard !followPaused, let id = followedId, let b = scene.buses.first(where: { $0.id == id }) else {
                 lastFollowPos = nil
                 return
             }
+            if touching { return }
             let pos = effectiveBusPosition(b)
             let p = MapPoint(lat: pos.lat, lng: pos.lng)
             if let prev = lastFollowPos, abs(prev.lat - p.lat) < 1e-6, abs(prev.lng - p.lng) < 1e-6 { return }
@@ -1093,6 +1231,7 @@ struct NaverMapView: UIViewRepresentable {
             let u = NMFCameraUpdate(scrollTo: NMGLatLng(lat: pos.lat, lng: pos.lng))
             u.animation = .linear
             u.animationDuration = 0.65
+            animatingUntil = Date().addingTimeInterval(0.65)
             map.moveCamera(u)
         }
     }

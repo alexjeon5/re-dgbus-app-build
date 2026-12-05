@@ -27,8 +27,15 @@ fun stopRouteContext(stack: List<Dest>, stopId: String): Dest.Route? {
     return null
 }
 
+/** A bus the route screen of [routeId] should follow (keeping the zoom) once the bus is in its data. */
+data class RouteFollow(val routeId: String, val vehicleId: String, val seq: Int)
+
 sealed interface Dest {
-    data class Route(val id: String, val routeNo: String? = null) : Dest
+    /**
+     * [followVehicleId]: a bus to follow once the route shows it (opened from a bus on home). It only travels with
+     * `NavViewModel.push`, which turns it into a one-shot [RouteFollow]; the stack never keeps it.
+     */
+    data class Route(val id: String, val routeNo: String? = null, val followVehicleId: String? = null) : Dest
     data class Stop(val id: String) : Dest
     data object Search : Dest
     data object Settings : Dest

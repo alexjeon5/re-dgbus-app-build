@@ -8,6 +8,8 @@ struct HomeAroundView: View {
     @ObservedObject var layers: Store<MapLayersUi>
     @EnvironmentObject private var env: AppEnvironment
     @EnvironmentObject private var router: Router
+    @EnvironmentObject private var mapModel: MapSceneModel
+    @EnvironmentObject private var location: LocationModel
 
     private var nearStopChips: [StopSummary] {
         home.state.nearChips.isEmpty ? home.state.nearbyStops : home.state.nearChips
@@ -77,6 +79,10 @@ struct HomeAroundView: View {
 
     private var backToMeChip: some View {
         Button {
+            mapModel.meTrackPaused = false
+            if let c = location.coordinate {
+                router.focusMap(lat: c.latitude, lng: c.longitude, zoom: MapCamera.followMinZoom)
+            }
             home.send(.backToMe)
         } label: {
             HStack(spacing: 6) {
@@ -306,9 +312,8 @@ struct HomeAroundView: View {
 
     private func openAroundVehicle(_ vehicle: VehiclePos) {
         let routeId = vehicle.routeId ?? vehicle.routeNo
-        if let lat = vehicle.lat, let lng = vehicle.lng {
-            router.focusMap(lat: lat, lng: lng, zoom: 16)
-        }
+        // Web `goRoute(r, vehicleId)`: the route opens, then the camera centres on the bus keeping the user's zoom.
+        mapModel.armKeepZoomFollow(vehicle.id)
         env.backend.routeStore(routeId: routeId, routeNo: vehicle.routeNo).send(.followVehicle(vehicle.id))
         recents.send(.pushRecent(.route(routeNo: vehicle.routeNo, routeId: routeId, routeTCd: vehicle.routeTCd)))
         router.push(.route(routeId, routeNo: vehicle.routeNo))

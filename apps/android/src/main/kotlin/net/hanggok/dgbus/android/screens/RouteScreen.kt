@@ -35,9 +35,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import net.hanggok.dgbus.android.location.LocationHub
 import net.hanggok.dgbus.android.nav.LocalDgbus
 import net.hanggok.dgbus.android.nav.RideNotifier
+import net.hanggok.dgbus.android.nav.RouteFollow
 import net.hanggok.dgbus.android.nav.StopFocus
 import net.hanggok.dgbus.android.ride.KeepScreenOn
 import net.hanggok.dgbus.android.ride.RideSession
@@ -100,6 +103,9 @@ fun RouteScreen(
     /** A stop to scroll to and centre on (from the stop screen's "반대 방향"); null when there is none. */
     focusStop: StopFocus? = null,
     onFocusConsumed: () -> Unit = {},
+    /** A bus to follow (keeping the zoom) once the route shows it: the route was opened from that bus on home. */
+    followRequest: RouteFollow? = null,
+    onFollowConsumed: (seq: Int) -> Unit = {},
 ) {
     val dgbus = LocalDgbus.current
     val context = LocalContext.current
@@ -184,11 +190,18 @@ fun RouteScreen(
         refollowNow = System.currentTimeMillis()
     }
     val refollow = refollowOffered(state.followedId, camFollowing, releasedAt, refollowNow)
+    // The bus whose follow start keeps the zoom (route opened from that bus on home); any other follow zooms in.
+    var keepZoomFor by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(state.followedId) {
+        if (keepZoomFor != null && state.followedId != keepZoomFor) keepZoomFor = null
+    }
     val follow = { id: String ->
         camFollowing = true
         releasedAt = null
+        keepZoomFor = null
         store.follow(toggleFollowId(latestState.followedId, id))
     }
+    val latestFollowRequest by rememberUpdatedState(followRequest)
 
     // ---- map layer ----
     val scene = LocalMapScene.current
@@ -197,11 +210,37 @@ fun RouteScreen(
     var fit by remember(store) { mutableIntStateOf(0) }
     val dirKey = activeDir(state)
     val hasStops = state.stops.isNotEmpty()
+    // The route fit waits while a bus from home is still to be followed (web: follow, not fit).
     LaunchedEffect(dirKey, hasStops) {
-        if (hasStops && latestState.followedId == null) fit += 1
+        if (hasStops && latestState.followedId == null && latestFollowRequest == null) fit += 1
+    }
+    // Route opened from a bus on home (web `goRoute(r, followVehicleId)`): follow it once it is in the data (<= 10 s).
+    LaunchedEffect(followRequest?.seq) {
+        val req = followRequest ?: return@LaunchedEffect
+        try {
+            val found = withTimeoutOrNull(FOLLOW_KICK_WAIT_MS) {
+                store.state.first { s -> s.vehicles.any { it.id == req.vehicleId } }
+            }
+            if (found != null) {
+                camFollowing = true
+                releasedAt = null
+                keepZoomFor = req.vehicleId
+                store.follow(req.vehicleId)
+            } else if (latestState.stops.isNotEmpty() && latestState.followedId == null) {
+                fit += 1
+            }
+        } finally {
+            onFollowConsumed(req.seq)
+        }
     }
     val tapStop by rememberUpdatedState(onOpenStop)
-    LaunchedEffect(state, layers, fix, ride.targetBsId, ride.phase, fit, camFollowing, sheetPx, panelMode) {
+    // Web `focusStop`: opening a stop from the route ends the follow (not during a ride, which owns it).
+    val openStop: (String) -> Unit = { id ->
+        val phase = latestRide.phase
+        if (latestState.followedId != null && (phase == RidePhase.Idle || phase == RidePhase.Prompt)) store.follow(null)
+        tapStop(id)
+    }
+    LaunchedEffect(state, layers, fix, ride.targetBsId, ride.phase, fit, camFollowing, keepZoomFor, sheetPx, panelMode) {
         val picking = ride.phase == RidePhase.Pick
         scene.route = buildRouteScene(
             state = state,
@@ -210,9 +249,10 @@ fun RouteScreen(
             rideTargetBsId = ride.targetBsId.takeIf { picking || ride.phase == RidePhase.Riding },
             fitRequest = fit,
             followCamera = camFollowing,
+            followKeepZoom = keepZoomFor != null && keepZoomFor == state.followedId,
             insets = if (panelMode) MapInsetsPx.Zero else MapInsetsPx(bottom = sheetPx),
             onVehicleTap = { v -> follow(v.id) },
-            onStopTap = { id -> if (latestRide.phase == RidePhase.Pick) rc.pick(id) else tapStop(id) },
+            onStopTap = { id -> if (latestRide.phase == RidePhase.Pick) rc.pick(id) else openStop(id) },
             onUserMove = {
                 if (camFollowing && latestState.followedId != null) {
                     camFollowing = false
@@ -259,7 +299,7 @@ fun RouteScreen(
         listState.scrollToItem(latestLeading + at)
         if (f.lat != null && f.lng != null) {
             delay(320)
-            scene.focus(f.lat, f.lng)
+            scene.focus(f.lat, f.lng, minZoom = FocusZooms.ROUTE_STOP)
         }
         onFocusConsumed()
     }
@@ -313,12 +353,16 @@ fun RouteScreen(
                         refollow = refollow,
                         onRide = {
                             state.followedId?.let { id ->
+                                // Ride start follows the bus like a tap (web ride.js): back to it if the camera was released.
+                                camFollowing = true
+                                releasedAt = null
+                                keepZoomFor = null
                                 rc.start(id)
                                 askNotifications()
                             }
                         },
                         onStop = { store.follow(null) },
-                        onRefollow = { camFollowing = true; releasedAt = null },
+                        onRefollow = { camFollowing = true; releasedAt = null; keepZoomFor = null },
                     )
                 }
             }
@@ -359,7 +403,7 @@ fun RouteScreen(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                     )
                 }
-                state.nearPin?.let { pin -> item(key = "pin") { NearPinCard(pin, onClick = { onOpenStop(pin.bsId) }) } }
+                state.nearPin?.let { pin -> item(key = "pin") { NearPinCard(pin, onClick = { openStop(pin.bsId) }) } }
                 if (showStrip) state.gapStrip?.let { strip -> item(key = "strip") { GapStrip(strip) } }
                 if (notes.isNotEmpty()) item(key = "notes") { RouteNotes(notes) }
                 if (rows.isEmpty()) item(key = "empty") {
@@ -378,7 +422,7 @@ fun RouteScreen(
                             slot = slot,
                             endpoint = row.stop.seq in endSeqs,
                             hasBus = row.stop.vehicleHere,
-                            onClick = { row.stop.bsId?.let(onOpenStop) },
+                            onClick = { row.stop.bsId?.let(openStop) },
                             modifier = rowMod,
                         )
                         is RouteListRowUi.Bus -> RouteBusRow(

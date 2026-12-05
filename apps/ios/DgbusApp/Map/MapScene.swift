@@ -63,8 +63,23 @@ final class MapSceneModel: ObservableObject {
     @Published var insets = ViewInsets.zero
     @Published var fit: MapFit?
     @Published var followedId: String?
-    /// The user dragged the map while a bus was followed.
-    @Published var followDragged = false
+    /// The user dragged the map while a bus was followed: the camera stays where the user put it.
+    @Published var followDragged = false {
+        didSet {
+            if !followDragged {
+                refollowChipTask?.cancel()
+                refollowChip = false
+            }
+        }
+    }
+    /// "다시 따라가기" chip: shown for 30 s after the drag, the follow highlight and bar stay.
+    @Published var refollowChip = false
+    /// Vehicle id to follow without changing the zoom (opened from a home bus, web `keepZoom`).
+    @Published var followKeepZoomId: String?
+    /// Explicit "jump to the followed bus" request (ride start).
+    @Published var kick: FollowKick?
+    /// Home "follow my location" is paused because the user dragged the map.
+    @Published var meTrackPaused = false
     /// The user has manually panned or zoomed the map (guards initial start-position auto-centring).
     @Published var userPanned = false
     /// Highlighted ride alighting target stop.
@@ -81,6 +96,41 @@ final class MapSceneModel: ObservableObject {
     var onClusterTap: ([MapBus]) -> Void = { _ in }
     /// Set by the open route screen: follow / unfollow a bus by id.
     var follow: ((String) -> Void)?
+    /// Set by the open route screen: drop the follow (opening a stop).
+    var unfollow: (() -> Void)?
+    private var refollowChipTask: Task<Void, Never>?
+    private var keepZoomTask: Task<Void, Never>?
+
+    /// The user dragged the map (a pinch does not call this).
+    func userDragged(trackingMe: Bool) {
+        if followedId != nil {
+            guard !followDragged else { return }
+            followDragged = true
+            refollowChip = true
+            refollowChipTask?.cancel()
+            refollowChipTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(MapCamera.refollowChipSeconds * 1_000_000_000))
+                if !Task.isCancelled { self?.refollowChip = false }
+            }
+        } else if trackingMe {
+            meTrackPaused = true
+        }
+    }
+
+    /// Follow `id` with the zoom the user has; the flag lapses after 10 s if the follow never starts.
+    func armKeepZoomFollow(_ id: String) {
+        followKeepZoomId = id
+        keepZoomTask?.cancel()
+        keepZoomTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(MapCamera.kickWaitSeconds * 1_000_000_000))
+            if !Task.isCancelled, self?.followKeepZoomId == id { self?.followKeepZoomId = nil }
+        }
+    }
+
+    func clearKeepZoomFollow() {
+        keepZoomTask?.cancel()
+        followKeepZoomId = nil
+    }
 
     func fitRoute(_ stops: [MapStopInput]) {
         let pts = stops.filter { $0.lat != 0 && $0.lng != 0 }

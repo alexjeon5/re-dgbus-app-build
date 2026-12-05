@@ -94,13 +94,15 @@ fun StopScreen(
     LaunchedEffect(state.lat, state.lng, sheetReady) {
         val lat = state.lat
         val lng = state.lng
-        if (lat != null && lng != null && sheetReady) scene.focus(lat, lng)
+        // A stop picked from a route list zooms to 16, one from search/around/catalog to 17 (never zooms out).
+        val minZoom = if (onFollowBus != null) FocusZooms.ROUTE_STOP else FocusZooms.CATALOG_STOP
+        if (lat != null && lng != null && sheetReady) scene.focus(lat, lng, minZoom = minZoom)
     }
     DisposableEffect(scene) { onDispose { scene.stop = null } }
 
     val openOpposite: () -> Unit = {
         state.opposite?.let { opp ->
-            if (onOpenStop != null) onOpenStop(opp.bsId) else scene.focus(opp.lat, opp.lng)
+            if (onOpenStop != null) onOpenStop(opp.bsId) else scene.focus(opp.lat, opp.lng, minZoom = FocusZooms.CATALOG_STOP)
         }
     }
     val listState = rememberLazyListState()

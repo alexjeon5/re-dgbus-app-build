@@ -17,8 +17,9 @@ final class Router: ObservableObject {
     @Published var notice: String?
     private var noticeTask: Task<Void, Never>?
 
-    func focusMap(lat: Double, lng: Double, zoom: Double? = nil) {
-        mapFocus = MapFocus(lat: lat, lng: lng, zoom: zoom)
+    /// Centre the map; `zoom` is a minimum (zoom in only), `keepZoom` leaves the zoom alone.
+    func focusMap(lat: Double, lng: Double, zoom: Double? = nil, keepZoom: Bool = false) {
+        mapFocus = MapFocus(lat: lat, lng: lng, zoom: zoom, keepZoom: keepZoom)
     }
 
     /// One short message (web toast, 3.8 s).
