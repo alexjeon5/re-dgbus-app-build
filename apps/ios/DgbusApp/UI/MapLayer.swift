@@ -663,6 +663,9 @@ struct NaverMapView: UIViewRepresentable {
 
         /// Re-fit the route bounds after a viewport change inside the refit window. The map takes a moment to
         /// adopt its new size, so the fit runs shortly after; it is skipped while a finger is down or a bus is followed.
+        private var inCameraIdle = false
+        private var idleDeferred = false
+
         func scheduleRefit() {
             guard let r = refit, Date() <= r.until else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
@@ -680,6 +683,21 @@ struct NaverMapView: UIViewRepresentable {
         }
 
         func mapViewCameraIdle(_ mapView: NMFMapView) {
+            // An unanimated moveCamera made while handling idle (render -> followCamera) fires idle again
+            // synchronously. Never re-enter: handle that nested idle on the next run-loop turn instead.
+            if inCameraIdle {
+                if !idleDeferred {
+                    idleDeferred = true
+                    DispatchQueue.main.async { [weak self, weak mapView] in
+                        guard let self, let mapView else { return }
+                        self.idleDeferred = false
+                        self.mapViewCameraIdle(mapView)
+                    }
+                }
+                return
+            }
+            inCameraIdle = true
+            defer { inCameraIdle = false }
             zoom = mapView.cameraPosition.zoom
             let b = mapView.bounds.size
             if b.width > 0 && b.height > 0 {
@@ -758,10 +776,13 @@ struct NaverMapView: UIViewRepresentable {
             guard !followPaused, let id = followedId, let b = scene.buses.first(where: { $0.id == id }) else { return false }
             let pos = effectiveBusPosition(b)
             let z = MapCamera.kickZoom(current: map.cameraPosition.zoom, keepZoom: k.keepZoom)
-            map.moveCamera(NMFCameraUpdate(scrollTo: NMGLatLng(lat: pos.lat, lng: pos.lng), zoomTo: z))
+            // Clear the kick BEFORE moving: an unanimated moveCamera fires mapViewCameraIdle synchronously,
+            // which renders and calls followCamera -> tryKick again. With the kick still pending that
+            // recursed until the main thread stack overflowed (crash when opening a route from a map bus).
+            pendingKick = nil
             lastFollowPos = MapPoint(lat: pos.lat, lng: pos.lng)
             animatingUntil = .distantPast
-            pendingKick = nil
+            map.moveCamera(NMFCameraUpdate(scrollTo: NMGLatLng(lat: pos.lat, lng: pos.lng), zoomTo: z))
             kickDone()
             return true
         }
