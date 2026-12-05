@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">대구버스</string>
+    <string name="widget_label">즐겨찾기 도착</string>
+    <string name="widget_description">즐겨찾기 정류장 도착 정보</string>
+</resources>
