@@ -1,5 +1,13 @@
 import SwiftUI
 
+struct RouteStopFocus: Equatable {
+    let id = UUID()
+    let routeId: String
+    let bsId: String
+    let lat: Double?
+    let lng: Double?
+}
+
 enum Destination: Hashable {
     case route(String, routeNo: String? = nil)
     case stop(String)
@@ -14,12 +22,20 @@ final class Router: ObservableObject {
     @Published var showSettings = false
     @Published var wide = false
     @Published var mapFocus: MapFocus?
+    /// A stop the open route screen should scroll to, highlight and centre once its list is loaded.
+    @Published var routeFocus: RouteStopFocus?
     @Published var notice: String?
     private var noticeTask: Task<Void, Never>?
 
     /// Centre the map; `zoom` is a minimum (zoom in only), `keepZoom` leaves the zoom alone.
     func focusMap(lat: Double, lng: Double, zoom: Double? = nil, keepZoom: Bool = false) {
         mapFocus = MapFocus(lat: lat, lng: lng, zoom: zoom, keepZoom: keepZoom)
+    }
+
+    /// Open a route from a stop's arrival row: that stop is scrolled to, highlighted and centred (web `anchorRouteStop`).
+    func openRoute(_ routeId: String, routeNo: String?, atStop bsId: String, lat: Double?, lng: Double?) {
+        routeFocus = RouteStopFocus(routeId: routeId, bsId: bsId, lat: lat, lng: lng)
+        push(.route(routeId, routeNo: routeNo))
     }
 
     /// One short message (web toast, 3.8 s).

@@ -9,6 +9,7 @@ struct HomeFavoritesView: View {
     @ObservedObject var favSort: Store<FavSortUi>
     @ObservedObject var recents: Store<[RecentUi]>
     @EnvironmentObject private var router: Router
+    @EnvironmentObject private var env: AppEnvironment
     @State private var editing = false
 
     private var stopFavorites: [Favorite] {
@@ -63,7 +64,7 @@ struct HomeFavoritesView: View {
                         isFirst: index == 0,
                         isLast: index == resolvedCards.count - 1,
                         onOpenStop: { openStop(card: card, favorite: fav) },
-                        onOpenRoute: { arrival in openRoute(routeId: arrival.routeId, routeNo: arrival.routeNo, routeTCd: nil) },
+                        onOpenRoute: { arrival in openRoute(arrival, atStop: card.bsId, favorite: fav) },
                         onRefresh: { home.send(.refreshCards(force: true)) },
                         onUpdateFavorite: { alias, routes in
                             if let fav {
@@ -293,6 +294,14 @@ struct HomeFavoritesView: View {
         let name = favorite?.name ?? card.title
         recents.send(.pushRecent(.stop(bsId: card.bsId, name: name)))
         router.push(.stop(card.bsId))
+    }
+
+    /// An arrival row of a favourite stop card: the route opens in the row's direction with that stop focused.
+    private func openRoute(_ arrival: Arrival, atStop bsId: String, favorite: Favorite?) {
+        let id = arrival.routeId.isEmpty ? arrival.routeNo : arrival.routeId
+        recents.send(.pushRecent(.route(routeNo: arrival.routeNo, routeId: id, routeTCd: nil)))
+        if let dir = arrival.moveDir { env.backend.routeStore(routeId: id, routeNo: arrival.routeNo).send(.setDir(dir)) }
+        router.openRoute(id, routeNo: arrival.routeNo, atStop: bsId, lat: favorite?.lat, lng: favorite?.lng)
     }
 
     private func openRoute(routeId: String, routeNo: String, routeTCd: String?) {

@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import net.hanggok.dgbus.Dgbus
 import net.hanggok.dgbus.android.ride.RideSession
+import net.hanggok.dgbus.store.CatalogStopUi
 import net.hanggok.dgbus.store.HomeStore
 import net.hanggok.dgbus.store.RouteStore
 import net.hanggok.dgbus.store.SearchAction
@@ -102,6 +103,13 @@ class NavViewModel(
     fun focusRouteStop(routeId: String, bsId: String, lat: Double?, lng: Double?) {
         focusSeq += 1
         _routeFocus.value = StopFocus(routeId, bsId, lat, lng, focusSeq)
+    }
+
+    /** A route opened from one of a stop's arrival rows: shown in the row's direction, with that stop centred and highlighted. */
+    fun openRouteAtStop(routeId: String, routeNo: String?, bsId: String, moveDir: String?, stop: CatalogStopUi?) {
+        if (moveDir != null) routeStore(routeId, routeNo).setDir(moveDir)
+        push(Dest.Route(routeId, routeNo))
+        focusRouteStop(routeId, bsId, stop?.lat, stop?.lng)
     }
 
     fun clearRouteFocus(seq: Int) {

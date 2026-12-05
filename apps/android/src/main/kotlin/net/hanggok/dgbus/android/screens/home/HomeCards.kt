@@ -143,7 +143,7 @@ internal fun HomeIconAction(
 internal fun HomeStopCard(
     card: StopCardUi,
     onOpenStop: () -> Unit,
-    onOpenRoute: (routeId: String, routeNo: String?) -> Unit,
+    onOpenRoute: (routeId: String, routeNo: String?, moveDir: String?) -> Unit,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
     editBlock: (@Composable () -> Unit)? = null,
@@ -180,7 +180,7 @@ internal fun HomeStopCard(
             val routeId = row.routeId
             ArrivalLine(
                 row = row,
-                onClick = if (routeId != null) ({ onOpenRoute(routeId, row.routeLabel.takeIf { it.isNotBlank() }) }) else null,
+                onClick = if (routeId != null) ({ onOpenRoute(routeId, row.routeLabel.takeIf { it.isNotBlank() }, row.moveDir) }) else null,
             )
         }
         homeCardNote(card)?.let { note ->

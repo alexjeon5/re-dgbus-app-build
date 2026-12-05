@@ -306,6 +306,8 @@ data class ArrivalUi(
     val estimated: Boolean,
     val serviceEnded: Boolean,
     val preDeparture: Boolean,
+    /** Direction of the row (web `moveDir`), so the route screen opens in it; null when the server sent none. */
+    val moveDir: String? = null,
 )
 
 data class StopUiState(
@@ -524,6 +526,7 @@ internal fun StopArrival.toUi(routeTCd: String? = null, minuteOfDayKst: Int? = n
         estimated = estimated == true,
         serviceEnded = ended,
         preDeparture = pre,
+        moveDir = moveDir,
     )
 }
 

@@ -34,6 +34,8 @@ private struct RouteContent: View {
     @State private var pushedRecent = false
     @State private var favDirty = false
     @State private var didInitialScroll = false
+    /// Stop opened from an arrival row: highlighted like the near stop until the route closes.
+    @State private var focusedBsId: String?
     @State private var routeMotion: MotionProviding?
     @State private var serviceOpenKey: String?
 
@@ -461,6 +463,8 @@ private struct RouteContent: View {
                 .padding(.top, 8)
                 .padding(.bottom, 20)
             }
+            .onChange(of: effectiveRows.count, initial: true) { _, _ in applyRouteFocus(proxy) }
+            .onChange(of: router.routeFocus) { _, _ in applyRouteFocus(proxy) }
             .onChange(of: effectiveRows.isEmpty, initial: true) { _, isEmpty in
                 guard !isEmpty, !didInitialScroll else { return }
                 if let targetId = initialScrollTargetId() {
@@ -539,7 +543,7 @@ private struct RouteContent: View {
             RouteStopRow(
                 stop: stop,
                 passed: passed,
-                nearMe: nearMe,
+                nearMe: nearMe || (stop.bsId != nil && stop.bsId == focusedBsId),
                 rideTarget: isTarget,
                 distText: distText,
                 isFirst: isFirstStop,
@@ -618,6 +622,27 @@ private struct RouteContent: View {
             return (lat, lng)
         }
         return nil
+    }
+
+    /// Web `anchorRouteStop`: scroll the list to the stop, highlight it, centre the map on it (once the rows are there).
+    private func applyRouteFocus(_ proxy: ScrollViewProxy) {
+        guard let focus = router.routeFocus, focus.routeId == routeId else { return }
+        let hit = effectiveRows.first { row in
+            if case .stop(let stop, _, _, _, _) = row { return stop.bsId == focus.bsId }
+            return false
+        }
+        guard let hit else { return }
+        router.routeFocus = nil
+        didInitialScroll = true
+        focusedBsId = focus.bsId
+        proxy.scrollTo(hit.id, anchor: .center)
+        let coord = (focus.lat != nil && focus.lng != nil) ? (lat: focus.lat!, lng: focus.lng!) : stopCoordinate(bsId: focus.bsId)
+        guard let coord else { return }
+        // After the route's own fit and the sheet's transition.
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            router.focusMap(lat: coord.lat, lng: coord.lng, zoom: MapCamera.followMinZoom)
+        }
     }
 
     private func initialScrollTargetId() -> String? {

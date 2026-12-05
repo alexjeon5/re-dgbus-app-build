@@ -57,7 +57,7 @@ internal fun stopMapPoint(state: StopUiState): Pair<LatLngD, MapStop>? {
 fun StopScreen(
     store: StopStore,
     favorites: FavoritesStore,
-    onOpenRoute: (routeId: String, routeNo: String?) -> Unit,
+    onOpenRoute: (routeId: String, routeNo: String?, moveDir: String?) -> Unit,
     onBack: (() -> Unit)? = null,
     onOpenStop: ((bsId: String) -> Unit)? = null,
     previousLabel: String? = null,
@@ -162,10 +162,10 @@ fun StopScreen(
                             showVno = layers.showVno,
                             onClick = when {
                                 toggle -> { { store.toggleGroup(g.routeNo) } }
-                                g.head.routeId != null -> { { onOpenRoute(g.head.routeId!!, g.routeNo) } }
+                                g.head.routeId != null -> { { onOpenRoute(g.head.routeId!!, g.routeNo, g.head.moveDir) } }
                                 else -> null
                             },
-                            onSignClick = if (toggle) g.head.routeId?.let { id -> { onOpenRoute(id, g.routeNo) } } else null,
+                            onSignClick = if (toggle) g.head.routeId?.let { id -> { onOpenRoute(id, g.routeNo, g.head.moveDir) } } else null,
                         )
                     }
                     is StopItem.Child -> ArrivalRowView(
@@ -176,7 +176,7 @@ fun StopScreen(
                         child = true,
                         showNext = layers.showNextBus,
                         showVno = layers.showVno,
-                        onClick = item.row.routeId?.let { id -> { onOpenRoute(id, item.group.routeNo) } },
+                        onClick = item.row.routeId?.let { id -> { onOpenRoute(id, item.group.routeNo, item.row.moveDir) } },
                         onSignClick = null,
                     )
                     is StopItem.Foot -> StopFoot(item.lines)

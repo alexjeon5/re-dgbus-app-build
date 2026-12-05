@@ -241,6 +241,10 @@ private fun PaneContent(
                         pushRoute(routeId, routeNo)
                         vm.push(Dest.Route(routeId, routeNo, followVehicleId = vehicleId))
                     },
+                    onOpenRouteAtStop = { routeId, routeNo, bsId, moveDir ->
+                        pushRoute(routeId, routeNo)
+                        vm.openRouteAtStop(routeId, routeNo, bsId, moveDir, catalog.entries.value.firstOrNull { it.bsId == bsId })
+                    },
                     onOpenStop = { bsId ->
                         val name = catalog.entries.value.firstOrNull { it.bsId == bsId }?.name
                         recentUnlessNewest(recents.items.value, recentStopOf(bsId, name))?.let(recents::push)
@@ -281,7 +285,9 @@ private fun PaneContent(
                             vm = vm,
                             bsId = dest.id,
                             favorites = dgbus.favorites,
-                            onOpenRoute = { routeId, routeNo -> vm.push(Dest.Route(routeId, routeNo)) },
+                            onOpenRoute = { routeId, routeNo, moveDir ->
+                                vm.openRouteAtStop(routeId, routeNo, dest.id, moveDir, dgbus.stopCatalog().entries.value.firstOrNull { it.bsId == dest.id })
+                            },
                             onBack = onBack,
                         )
                     }
@@ -331,6 +337,7 @@ private fun HomeDestination(
     favorites: FavoritesStore,
     onOpenRoute: (String, String?) -> Unit,
     onOpenVehicleRoute: (String, String?, String) -> Unit,
+    onOpenRouteAtStop: (String, String?, String, String?) -> Unit,
     onOpenStop: (String) -> Unit,
     onOpenSearch: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -348,6 +355,7 @@ private fun HomeDestination(
         favorites = favorites,
         onOpenRoute = onOpenRoute,
         onOpenVehicleRoute = onOpenVehicleRoute,
+        onOpenRouteAtStop = onOpenRouteAtStop,
         onOpenStop = onOpenStop,
         onOpenSearch = onOpenSearch,
         onOpenSettings = onOpenSettings,
@@ -394,7 +402,7 @@ private fun StopDestination(
     vm: NavViewModel,
     bsId: String,
     favorites: FavoritesStore,
-    onOpenRoute: (String, String?) -> Unit,
+    onOpenRoute: (String, String?, String?) -> Unit,
     onBack: (() -> Unit)?,
 ) {
     val stopStore = remember(vm, bsId) { vm.stopStore(bsId) }

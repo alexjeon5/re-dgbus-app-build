@@ -247,7 +247,7 @@ struct HomeAroundView: View {
             if idx > 0 { RowDivider() }
             let formatted = HomeHelpers.formattedArrival(arrival)
             Button {
-                openRoute(routeId: arrival.routeId, routeNo: arrival.routeNo, routeTCd: nil)
+                openRoute(arrival, atStop: card.bsId)
             } label: {
                 ArrivalRow(arrival: formatted, first: idx == 0 && !arrival.preDeparture && !arrival.ended)
             }
@@ -365,7 +365,7 @@ struct HomeAroundView: View {
                 ForEach(Array(home.state.nearbyArrivals.enumerated()), id: \.element.id) { idx, arrival in
                     if idx > 0 { RowDivider() }
                     Button {
-                        openRoute(routeId: arrival.routeId, routeNo: arrival.routeNo, routeTCd: nil)
+                        openRoute(arrival, atStop: selectedChip?.id)
                     } label: {
                         ArrivalRow(arrival: HomeHelpers.formattedArrival(arrival), first: false)
                     }
@@ -428,6 +428,19 @@ struct HomeAroundView: View {
         env.backend.routeStore(routeId: routeId, routeNo: vehicle.routeNo).send(.followVehicle(vehicle.id))
         recents.send(.pushRecent(.route(routeNo: vehicle.routeNo, routeId: routeId, routeTCd: vehicle.routeTCd)))
         router.push(.route(routeId, routeNo: vehicle.routeNo))
+    }
+
+    /// An arrival row of a stop: the route opens in the row's direction with that stop focused.
+    private func openRoute(_ arrival: Arrival, atStop bsId: String?) {
+        let id = arrival.routeId.isEmpty ? arrival.routeNo : arrival.routeId
+        recents.send(.pushRecent(.route(routeNo: arrival.routeNo, routeId: id, routeTCd: nil)))
+        guard let bsId else {
+            router.push(.route(id, routeNo: arrival.routeNo))
+            return
+        }
+        if let dir = arrival.moveDir { env.backend.routeStore(routeId: id, routeNo: arrival.routeNo).send(.setDir(dir)) }
+        let chip = selectedChip?.id == bsId ? selectedChip : nil
+        router.openRoute(id, routeNo: arrival.routeNo, atStop: bsId, lat: chip?.lat, lng: chip?.lng)
     }
 
     private func openRoute(routeId: String, routeNo: String, routeTCd: String?) {

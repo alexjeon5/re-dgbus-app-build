@@ -453,7 +453,8 @@ private struct StopContent: View {
     private func openRoute(group: ArrivalGroupUi, row: ArrivalRowUi) {
         let routeId = (row.routeId?.isEmpty == false) ? row.routeId! : group.routeNo
         guard !routeId.isEmpty else { return }
-        router.push(.route(routeId, routeNo: group.routeNo))
+        if let dir = row.moveDir { env.backend.routeStore(routeId: routeId, routeNo: group.routeNo).send(.setDir(dir)) }
+        router.openRoute(routeId, routeNo: group.routeNo, atStop: effectiveBsId, lat: store.state.lat, lng: store.state.lng)
     }
 
     private func regionForGroup(_ group: ArrivalGroupUi) -> Region {

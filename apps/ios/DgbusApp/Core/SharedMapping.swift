@@ -341,7 +341,8 @@ enum SharedMapping {
             ended: a.serviceEnded,
             estimated: a.estimated,
             preDeparture: a.preDeparture,
-            minutes: a.minutes?.intValue
+            minutes: a.minutes?.intValue,
+            moveDir: a.moveDir
         )
     }
 

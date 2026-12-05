@@ -40,6 +40,8 @@ struct Arrival: Identifiable, Equatable, Codable {
     var estimated = false
     var preDeparture = false
     var minutes: Int? = nil
+    /// Direction of the row (web `moveDir`), so the route screen opens in it.
+    var moveDir: String? = nil
 }
 
 enum SeqKind: Equatable {

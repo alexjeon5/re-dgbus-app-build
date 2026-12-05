@@ -78,7 +78,8 @@ enum HomeHelpers {
             ended: arrival.ended,
             estimated: arrival.estimated,
             preDeparture: arrival.preDeparture,
-            minutes: arrival.minutes
+            minutes: arrival.minutes,
+            moveDir: arrival.moveDir
         )
     }
 

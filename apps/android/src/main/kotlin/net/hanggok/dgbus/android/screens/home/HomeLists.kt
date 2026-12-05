@@ -75,6 +75,8 @@ internal class HomeOpeners(
     /** Route known by number only: looked up first. */
     val routeByNo: (routeNo: String) -> Unit,
     val stop: (bsId: String) -> Unit,
+    /** A route opened from a stop's arrival row: the route screen centres and highlights that stop. */
+    val routeAtStop: (routeId: String, routeNo: String?, bsId: String, moveDir: String?) -> Unit = { id, no, _, _ -> route(id, no) },
 )
 
 @Composable
@@ -207,6 +209,10 @@ internal fun HomeFavoritesList(
         recentRouteOf(no, id, tcd)?.let(recentsPush::push)
         open.route(id, no)
     }
+    val openRouteAtStop: (String, String?, String, String?) -> Unit = { id, no, bsId, dir ->
+        recentRouteOf(no, id, null)?.let(recentsPush::push)
+        open.routeAtStop(id, no, bsId, dir)
+    }
     LazyColumn(state = listState, modifier = modifier, contentPadding = homeListPadding()) {
         if (stopCards.isNotEmpty()) {
             item(key = "fav-head") {
@@ -225,7 +231,7 @@ internal fun HomeFavoritesList(
                     HomeStopCard(
                         card = card,
                         onOpenStop = { openStop(card.bsId, card.title) },
-                        onOpenRoute = { id, no -> openRoute(id, no, null) },
+                        onOpenRoute = { id, no, dir -> openRouteAtStop(id, no, card.bsId, dir) },
                         onRetry = { store.refreshCards(true) },
                         editBlock = if (editing) {
                             { HomeStopEdit(fav, card, sort, drag, favorites) }
@@ -285,7 +291,7 @@ internal fun HomeFavoritesList(
                     HomeStopCard(
                         card = card,
                         onOpenStop = { openStop(card.bsId, card.title) },
-                        onOpenRoute = { id, no -> openRoute(id, no, null) },
+                        onOpenRoute = { id, no, dir -> openRouteAtStop(id, no, card.bsId, dir) },
                         onRetry = { store.refreshCards(true) },
                     )
                     HomeTextAction(

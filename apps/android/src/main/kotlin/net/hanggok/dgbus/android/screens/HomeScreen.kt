@@ -91,6 +91,7 @@ fun HomeScreen(
     onOpenSettings: () -> Unit,
     /** A bus tapped on home: open its route and follow that bus (keeping the zoom). */
     onOpenVehicleRoute: (routeId: String, routeNo: String?, vehicleId: String) -> Unit = { id, no, _ -> onOpenRoute(id, no) },
+    onOpenRouteAtStop: (routeId: String, routeNo: String?, bsId: String, moveDir: String?) -> Unit = { id, no, _, _ -> onOpenRoute(id, no) },
     mapFocus: MapFocus? = null,
     onClearMapFocus: () -> Unit = {},
 ) {
@@ -291,7 +292,7 @@ fun HomeScreen(
             }
         }
     }
-    val openers = HomeOpeners(route = onOpenRoute, routeByNo = routeByNo, stop = onOpenStop)
+    val openers = HomeOpeners(route = onOpenRoute, routeByNo = routeByNo, stop = onOpenStop, routeAtStop = onOpenRouteAtStop)
     val openVehicle: (VehicleUi) -> Unit = { v ->
         v.routeId?.let { onOpenVehicleRoute(it, v.routeNo.takeIf { no -> no.isNotBlank() }, v.id) }
     }
