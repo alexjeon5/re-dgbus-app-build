@@ -37,7 +37,10 @@ struct RootView: View {
 
     var body: some View {
         GeometryReader { geo in
-            let wide = geo.size.width >= Tokens.twoPaneMinWidth
+            // Kit mockup: phone (< 600) bottom sheet; tablet portrait (600..<1000) one 380 pt left panel
+            // with screens stacked in it; tablet landscape (>= 1000) two panes.
+            let wide = geo.size.width >= Tokens.phoneMax
+            let twoPane = geo.size.width >= Tokens.twoPaneMinWidth
             ZStack(alignment: .bottomLeading) {
                 MapLayer(home: home, model: mapModel, location: location, layers: layers, catalog: catalog,
                          focus: router.mapFocus)
@@ -47,7 +50,7 @@ struct RootView: View {
                 followChip(wide: wide, size: geo.size)
                 overlayNotice(wide: wide)
             }
-            .onChange(of: wide, initial: true) { _, v in router.wide = v }
+            .onChange(of: twoPane, initial: true) { _, v in router.wide = v }
             .onChange(of: layoutKey(wide: wide, size: geo.size), initial: true) { _, _ in
                 if !sheetDragging {
                     mapModel.insets = insets(wide: wide, size: geo.size, safe: geo.safeAreaInsets)
@@ -194,7 +197,7 @@ struct RootView: View {
     /// Area of the map covered by panels. Wide: the left stack of 380 pt panels with 12 pt gaps. Phone: the bottom sheet.
     private func insets(wide: Bool, size: CGSize, safe: EdgeInsets) -> ViewInsets {
         if wide {
-            let n = panelCount
+            let n = size.width < Tokens.twoPaneMinWidth ? 1 : panelCount
             let width = Double(n) * 380 + Double(max(0, n - 1)) * 12
             return ViewInsets(top: 0, right: 0, bottom: 0, left: Double(safe.leading) + 12 + width + 12)
         }
@@ -390,7 +393,9 @@ struct RootView: View {
     private func panels(wide: Bool, size: CGSize, safe: EdgeInsets) -> some View {
         if wide {
             HStack(alignment: .bottom, spacing: 12) {
-                if let route = router.topRoute, let stopId = router.topStop {
+                if size.width < Tokens.twoPaneMinWidth {
+                    panel { phoneContent }.frame(width: 380)
+                } else if let route = router.topRoute, let stopId = router.topStop {
                     panel { RouteView(routeId: route.id, routeNo: route.routeNo) }.frame(width: 380).id(route.id)
                     panel { StopView(bsId: stopId) }.frame(width: 380).id(stopId)
                 } else {
