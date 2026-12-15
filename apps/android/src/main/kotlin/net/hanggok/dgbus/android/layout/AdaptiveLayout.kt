@@ -18,6 +18,25 @@ import net.hanggok.dgbus.android.ui.Dg
  */
 fun isTwoPane(widthDp: Float): Boolean = widthDp >= TWO_PANE_MIN_WIDTH_DP
 
+/** Phone/tablet boundary (layout.phoneMax = 600). */
+const val PHONE_MAX_WIDTH_DP: Float = 600f
+
+/** Kit mockup tiers: phone bottom sheet, tablet portrait one left panel, tablet landscape two panes. */
+enum class LayoutTier { Phone, TabletPanel, TwoPane }
+
+fun layoutTier(widthDp: Float): LayoutTier = when {
+    widthDp >= TWO_PANE_MIN_WIDTH_DP -> LayoutTier.TwoPane
+    widthDp >= PHONE_MAX_WIDTH_DP -> LayoutTier.TabletPanel
+    else -> LayoutTier.Phone
+}
+
+/** The single floating panel of the middle tier: 380 dp wide, 12 dp from the screen edges. */
+val TABLET_PANEL_WIDTH = 380.dp
+val TABLET_PANEL_MARGIN = 12.dp
+
+/** Width of the map that the middle-tier panel covers, margins included. */
+fun tabletPanelCoveredDp(): Dp = TABLET_PANEL_MARGIN + TABLET_PANEL_WIDTH + TABLET_PANEL_MARGIN
+
 /** Widths of the two side panels of the tablet layout (the map keeps the rest). */
 internal data class TwoPaneWidths(val first: Dp, val second: Dp, val coveredDp: Dp)
 

@@ -15,6 +15,10 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.windowInsetsPadding
+import net.hanggok.dgbus.android.ui.SolidSheet
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.fillMaxSize
@@ -148,9 +152,14 @@ private fun MainAppShell(dgbus: Dgbus) {
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val panes = navState.panes(maxWidth.value)
-        val twoPane = panes.size == 2
+        val tier = layoutTier(maxWidth.value)
+        val twoPane = tier == LayoutTier.TwoPane
         val widths = twoPaneWidths(secondPaneEmpty = panes.getOrNull(1) is Pane.Empty)
-        val coveredDp = if (twoPane) widths.coveredDp else 0.dp
+        val coveredDp = when (tier) {
+            LayoutTier.TwoPane -> widths.coveredDp
+            LayoutTier.TabletPanel -> tabletPanelCoveredDp()
+            LayoutTier.Phone -> 0.dp
+        }
         val coveredPx = with(density) { coveredDp.roundToPx() }
         SideEffect { scene.panelLeftPx = coveredPx }
 
@@ -178,6 +187,27 @@ private fun MainAppShell(dgbus: Dgbus) {
                                 PaneContent(pane = panes[1], dgbus = dgbus, vm = vm, isTwoPane = true)
                             }
                             Box(modifier = Modifier.fillMaxHeight().width(1.dp).background(Dg.colors.line))
+                        }
+                    }
+                }
+            } else if (tier == LayoutTier.TabletPanel) {
+                // One floating panel; screens stack in it like on the phone, search and settings included.
+                CompositionLocalProvider(LocalPanelMode provides true) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .windowInsetsPadding(WindowInsets.systemBars)
+                            .padding(TABLET_PANEL_MARGIN),
+                    ) {
+                        SolidSheet(
+                            modifier = Modifier
+                                .width(TABLET_PANEL_WIDTH)
+                                .fillMaxHeight(),
+                            shape = RoundedCornerShape(DgTokens.Radius.panel),
+                        ) {
+                            Crossfade(targetState = panes[0], label = "tabletPanel", modifier = Modifier.fillMaxSize()) { pane ->
+                                PaneContent(pane = pane, dgbus = dgbus, vm = vm, isTwoPane = false)
+                            }
                         }
                     }
                 }
