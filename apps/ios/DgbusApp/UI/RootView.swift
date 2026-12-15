@@ -277,7 +277,7 @@ struct RootView: View {
                 }
                 .padding(.leading, CGFloat(mapModel.insets.left))
                 .padding(.trailing, 12)
-                .padding(.top, 8)
+                .padding(.top, 20)
                 Spacer()
             }
         } else {
@@ -409,7 +409,7 @@ struct RootView: View {
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 12)
-            .padding(.top, 12)
+            .padding(.top, 20)
             .frame(maxHeight: size.height, alignment: .bottom)
         } else {
             BottomSheet(snap: $snap, snaps: phoneSnaps, container: size.height,
@@ -435,6 +435,7 @@ struct RootView: View {
 
     private func panel<C: View>(@ViewBuilder _ content: () -> C) -> some View {
         content()
+            .padding(.top, 10)  // mockup .panel padding-top; the phone sheet gets this room from its grab handle
             .frame(maxHeight: .infinity, alignment: .top)
             .contentPanel()
     }
