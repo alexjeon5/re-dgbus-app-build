@@ -130,7 +130,7 @@ struct SettingsView: View {
                 Section {
                 } footer: {
                     VStack(spacing: 6) {
-                        Text("\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") · \(Bundle.main.bundleIdentifier ?? "")")
+                        Text("\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") (\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "")) · \(Bundle.main.bundleIdentifier ?? "")")
                         if showDevLog, let err = env.backend.lastError {
                             Text(err).font(.system(size: 10, design: .monospaced))
                         }
