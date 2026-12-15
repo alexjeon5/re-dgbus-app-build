@@ -19,7 +19,22 @@ internal inline fun swiftSafe(block: () -> Unit) {
 }
 
 internal fun recordSwiftSafeError(e: Throwable) {
-    lastSwiftSafeError = e.stackTraceToString().lineSequence().take(12).joinToString("\n")
+    lastSwiftSafeError = describeFailure(e)
+}
+
+/**
+ * Server and network failures are expected (server down, tunnel 502, no signal): one readable line
+ * instead of a stack trace. Anything else is a bug and keeps the top of its stack.
+ */
+internal fun describeFailure(e: Throwable): String {
+    if (e is net.hanggok.dgbus.api.DgbusHttpException) {
+        return if (e.status >= 500) "서버 응답 오류 (HTTP ${e.status})" else "요청 거절 (HTTP ${e.status}) ${e.message.orEmpty()}".trim()
+    }
+    val name = e::class.simpleName.orEmpty()
+    if ("IOException" in name || "Timeout" in name || "Darwin" in name || "Socket" in name || "Connect" in name) {
+        return "서버 연결 실패: ${e.message ?: name}"
+    }
+    return e.stackTraceToString().lineSequence().take(12).joinToString("\n")
 }
 
 /** The last swallowed failure with the top of its stack (shown in the app's settings footer for bug reports). */
