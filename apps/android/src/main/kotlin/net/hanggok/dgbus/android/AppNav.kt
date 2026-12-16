@@ -1,6 +1,13 @@
 package net.hanggok.dgbus.android
 
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.fadeIn
@@ -8,7 +15,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import net.hanggok.dgbus.android.ui.dgClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -121,9 +128,22 @@ private fun MainAppShell(dgbus: Dgbus) {
     val noticeActions = LocalNoticeActions.current
     val context = LocalContext.current
 
-    BackHandler(enabled = !navState.isHome) {
-        vm.pop()
+    // Predictive back: the screen slides right following the gesture; commit pops, cancel springs back.
+    val backProgress = remember { Animatable(0f) }
+    val backScope = rememberCoroutineScope()
+    PredictiveBackHandler(enabled = !navState.isHome) { events ->
+        try {
+            events.collect { backProgress.snapTo(it.progress) }
+            backProgress.animateTo(1f, tween(durationMillis = 120))
+            vm.pop()
+            backProgress.snapTo(0f)
+        } catch (e: CancellationException) {
+            // The handler's coroutine is cancelled here, so suspending calls would throw: spring back on another scope.
+            backScope.launch { backProgress.animateTo(0f, spring(dampingRatio = 1f, stiffness = 322f)) }
+            throw e
+        }
     }
+    val backShift = Modifier.graphicsLayer { translationX = backProgress.value * size.width }
 
     val scene = remember { MapScene() }
     val density = LocalDensity.current
@@ -205,7 +225,7 @@ private fun MainAppShell(dgbus: Dgbus) {
                                 .fillMaxHeight(),
                             shape = RoundedCornerShape(DgTokens.Radius.panel),
                         ) {
-                            Crossfade(targetState = panes[0], label = "tabletPanel", modifier = Modifier.fillMaxSize()) { pane ->
+                            Crossfade(targetState = panes[0], label = "tabletPanel", modifier = Modifier.fillMaxSize().then(backShift)) { pane ->
                                 PaneContent(pane = pane, dgbus = dgbus, vm = vm, isTwoPane = false)
                             }
                         }
@@ -218,7 +238,7 @@ private fun MainAppShell(dgbus: Dgbus) {
                 Crossfade(
                     targetState = phone.base,
                     label = "singlePane",
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().then(if (modal == null) backShift else Modifier),
                 ) { pane ->
                     PaneContent(pane = pane, dgbus = dgbus, vm = vm, isTwoPane = false)
                 }
@@ -485,7 +505,7 @@ private fun ReconnectBanner(onRetry: () -> Unit) {
         Row(
             modifier = Modifier
                 .heightIn(min = DgTokens.Size.touch)
-                .clickable(role = Role.Button, onClick = onRetry)
+                .dgClickable(role = Role.Button, onClick = onRetry)
                 .padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),

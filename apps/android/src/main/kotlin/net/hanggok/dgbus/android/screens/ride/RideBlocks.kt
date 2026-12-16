@@ -2,7 +2,7 @@ package net.hanggok.dgbus.android.screens.ride
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import net.hanggok.dgbus.android.ui.dgClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -114,7 +114,7 @@ internal fun RidePickRow(stop: RouteStopUi, selected: Boolean, onClick: () -> Un
             .heightIn(min = DgTokens.Size.touch)
             .clip(RoundedCornerShape(DgTokens.Radius.control))
             .then(if (selected) Modifier.background(colors.accentSoft) else Modifier)
-            .clickable(role = Role.RadioButton, onClick = onClick)
+            .dgClickable(role = Role.RadioButton, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),

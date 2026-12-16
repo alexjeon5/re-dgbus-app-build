@@ -447,7 +447,7 @@ struct RideUiState: Equatable {
     var stops: [RouteStop] = []
     var nextIndex = 0
     var vehicleLabel = ""
-    /// Fire a haptic once (UINotificationFeedbackGenerator) and a local notification when backgrounded.
+    /// Rising edge fires the success haptic (`.sensoryFeedback(.success)`) once and a local notification when backgrounded.
     var vibrate = false
 }
 

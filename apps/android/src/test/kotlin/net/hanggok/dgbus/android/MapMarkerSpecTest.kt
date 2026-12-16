@@ -82,11 +82,15 @@ class MapMarkerSpecTest {
     }
 
     @Test
-    fun sheetSettlesOnNearestSnapOrFlingsOne() {
+    fun sheetSettlesOnNearestSnapOrProjectedMomentum() {
         val snaps = listOf(200f, 400f, 700f, 900f)
         assertEquals(1, settleSnapIndex(snaps, 430f, 0f))
-        assertEquals(2, settleSnapIndex(snaps, 430f, -1500f))
-        assertEquals(1, settleSnapIndex(snaps, 430f, 1500f))
+        // a hard fling projects 750 px further: past several snaps to the end
+        assertEquals(3, settleSnapIndex(snaps, 430f, -1500f))
+        assertEquals(0, settleSnapIndex(snaps, 430f, 1500f))
+        // a light flick moves one snap even though its projection stays near
+        assertEquals(2, settleSnapIndex(snaps, 430f, -150f))
+        assertEquals(1, settleSnapIndex(snaps, 430f, 150f))
         assertEquals(0, settleSnapIndex(snaps, 300f, 1500f))
         assertEquals(3, settleSnapIndex(snaps, 900f, -2000f))
         assertEquals(0, nextSnapIndex(3, 4))

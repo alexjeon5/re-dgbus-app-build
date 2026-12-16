@@ -126,20 +126,20 @@ struct HomeRecentsSection: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
                     Text("최근 검색")
-                        .font(.system(size: 13, weight: .semibold))
+                        .dgFont(.footnote, weight: .semibold)
                         .foregroundStyle(Tokens.muted)
                     Spacer()
                     Button {
                         recents.send(.clearRecents)
                     } label: {
                         Text("전체 삭제")
-                            .font(.system(size: 13))
+                            .dgFont(.footnote)
                             .foregroundStyle(Tokens.muted)
                             .frame(minHeight: Tokens.touch)
                             .padding(.horizontal, 4)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.pressableSmall)
                     .accessibilityLabel("최근 검색 전체 삭제")
                 }
 
@@ -177,7 +177,7 @@ struct HomeRecentsSection: View {
                     switch entry {
                     case .stop(_, let name):
                         Text(name)
-                            .font(.system(size: 13, weight: .medium))
+                            .dgFont(.footnote, weight: .medium)
                             .foregroundStyle(Tokens.fg)
                             .lineLimit(1)
                     case .route(let routeNo, _, let routeTCd):
@@ -194,7 +194,7 @@ struct HomeRecentsSection: View {
                 .frame(minHeight: Tokens.touch)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.pressable)
             .accessibilityLabel(labelText)
 
             Button {
@@ -205,7 +205,7 @@ struct HomeRecentsSection: View {
                     .frame(width: Tokens.touch, height: Tokens.touch)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.pressableSmall)
             .accessibilityLabel("\(labelText) 최근 검색 삭제")
         }
         .background(Tokens.bg2, in: RoundedRectangle(cornerRadius: Tokens.radiusControl, style: .continuous))

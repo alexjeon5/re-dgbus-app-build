@@ -78,6 +78,7 @@ enum DgbusTokens {
         static let control: Int = 10
         static let block: Int = 12
         static let panel: Int = 16
+        static let sheet: Int = 28
         static let pill: Int = 999
     }
 
@@ -102,6 +103,86 @@ enum DgbusTokens {
             static let weight: Int = 700
         }
         static let strong: Int = 600
+        enum Scale {
+            enum Title {
+                static let size: Int = 22
+                static let weight: Int = 700
+                static let tracking: Double = -0.02
+            }
+            enum Headline {
+                static let size: Int = 17
+                static let weight: Int = 600
+                static let tracking: Double = -0.01
+            }
+            enum Body {
+                static let size: Int = 15
+                static let weight: Int = 400
+                static let tracking: Double = 0.0
+            }
+            enum Subhead {
+                static let size: Int = 14
+                static let weight: Int = 600
+                static let tracking: Double = 0.0
+            }
+            enum Footnote {
+                static let size: Int = 13
+                static let weight: Int = 400
+                static let tracking: Double = 0.0
+            }
+            enum Caption {
+                static let size: Int = 12
+                static let weight: Int = 400
+                static let tracking: Double = 0.01
+            }
+        }
+        static let numbers: String = "tabular"
+    }
+
+    enum Motion {
+        static let easeOut: [Double] = [0.23, 1.0, 0.32, 1.0]
+        static let easeInOut: [Double] = [0.77, 0.0, 0.175, 1.0]
+        static let easeDrawer: [Double] = [0.32, 0.72, 0.0, 1.0]
+        static let pressMs: Int = 120
+        static let popMs: Int = 180
+        static let sheetMs: Int = 500
+        static let pressScale: Double = 0.97
+        static let pressScaleSmall: Double = 0.94
+        enum Spring {
+            enum Default {
+                static let response: Double = 0.35
+                static let damping: Double = 1.0
+            }
+            enum Fling {
+                static let response: Double = 0.35
+                static let damping: Double = 0.85
+            }
+            enum Push {
+                static let response: Double = 0.38
+                static let damping: Double = 1.0
+            }
+        }
+        static let projectionDecel: Double = 0.998
+        static let rubberBand: Double = 0.55
+        static let flickVelocity: Double = 0.11
+    }
+
+    enum Haptic {
+        static let sheetDetent: String = "selection"
+        static let favoriteOn: String = "impactLight"
+        static let alightAlarmSet: String = "success"
+        static let error: String = "error"
+        static let longPress: String = "impactMedium"
+    }
+
+    enum Material {
+        enum Glass {
+            static let blur: Int = 22
+            static let saturate: Double = 1.8
+            static let lightBg: UInt32 = 0xB8FFFFFF
+            static let darkBg: UInt32 = 0xD61C1D21
+            static let edgeLight: UInt32 = 0xB3FFFFFF
+            static let edgeDark: UInt32 = 0x1FFFFFFF
+        }
     }
 
     enum Layout {

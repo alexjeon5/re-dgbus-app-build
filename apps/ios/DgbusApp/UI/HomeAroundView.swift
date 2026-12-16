@@ -96,7 +96,7 @@ struct HomeAroundView: View {
 
             if home.state.budgetWarn {
                 Text("오늘 조회량 증가로 갱신 지연")
-                    .font(.system(size: 12))
+                    .dgFont(.caption)
                     .foregroundStyle(Tokens.muted)
                     .padding(.top, 10)
             }
@@ -109,10 +109,10 @@ struct HomeAroundView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
                 Text(headerTitle)
-                    .font(.system(size: 15, weight: .bold))
+                    .dgFont(.body, weight: .bold)
                 if !headerCountText.isEmpty {
                     Text(headerCountText)
-                        .font(.system(size: 13, weight: .semibold).monospacedDigit())
+                        .dgFont(.footnote, weight: .semibold).monospacedDigit()
                         .foregroundStyle(Tokens.muted)
                 }
                 Spacer()
@@ -164,7 +164,7 @@ struct HomeAroundView: View {
             HStack(spacing: 6) {
                 DgIconView(icon: .locate, size: 16)
                 Text("내 주변으로")
-                    .font(.system(size: 13, weight: .semibold))
+                    .dgFont(.footnote, weight: .semibold)
             }
             .foregroundStyle(Tokens.accent)
             .padding(.horizontal, 14)
@@ -172,7 +172,7 @@ struct HomeAroundView: View {
             .background(Tokens.accentSoft, in: Capsule())
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pressable)
         .accessibilityLabel("내 주변으로 돌아가기")
     }
 
@@ -182,10 +182,10 @@ struct HomeAroundView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Text("내 근처 정류장")
-                    .font(.system(size: 15, weight: .bold))
+                    .dgFont(.body, weight: .bold)
                 Spacer()
                 Text("가까운 순")
-                    .font(.system(size: 12))
+                    .dgFont(.caption)
                     .foregroundStyle(Tokens.muted)
             }
             .frame(minHeight: Tokens.touch)
@@ -200,11 +200,11 @@ struct HomeAroundView: View {
                         } label: {
                             HStack(spacing: 6) {
                                 Text(stop.name)
-                                    .font(.system(size: 13, weight: .semibold))
+                                    .dgFont(.footnote, weight: .semibold)
                                     .lineLimit(1)
                                 if !stop.distanceText.isEmpty {
                                     Text(stop.distanceText)
-                                        .font(.system(size: 12).monospacedDigit())
+                                        .dgFont(.caption).monospacedDigit()
                                         .foregroundStyle(selected ? Tokens.bg.opacity(0.8) : Tokens.muted)
                                 }
                             }
@@ -221,7 +221,7 @@ struct HomeAroundView: View {
                             )
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.pressable)
                         .accessibilityLabel("\(stop.name) \(stop.distanceText)")
                         .accessibilityAddTraits(selected ? .isSelected : [])
                     }
@@ -251,7 +251,7 @@ struct HomeAroundView: View {
             } label: {
                 ArrivalRow(arrival: formatted, first: idx == 0 && !arrival.preDeparture && !arrival.ended)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.pressableRow)
         }
 
         if let err = card.error, !err.isEmpty {
@@ -259,12 +259,12 @@ struct HomeAroundView: View {
                 home.send(.refreshCards(force: true))
             } label: {
                 Text(err)
-                    .font(.system(size: 13))
+                    .dgFont(.footnote)
                     .foregroundStyle(Tokens.muted)
                     .frame(maxWidth: .infinity, minHeight: Tokens.touch, alignment: .leading)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.pressableRow)
             .accessibilityLabel("\(err), 탭하여 새로고침")
         } else if card.loading && rows.isEmpty {
             StateLine(text: "불러오는 중…", loading: true)
@@ -281,7 +281,7 @@ struct HomeAroundView: View {
             } label: {
                 HStack(spacing: 6) {
                     Text("\(card.title) 정류장 전체 보기")
-                        .font(.system(size: 13, weight: .semibold))
+                        .dgFont(.footnote, weight: .semibold)
                         .foregroundStyle(Tokens.fg)
                         .lineLimit(1)
                     Spacer()
@@ -291,7 +291,7 @@ struct HomeAroundView: View {
                 .frame(maxWidth: .infinity, minHeight: Tokens.touch)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.pressableRow)
             .accessibilityLabel("\(card.title) 정류장 전체 보기")
         }
     }
@@ -306,7 +306,7 @@ struct HomeAroundView: View {
         } label: {
             HStack(spacing: 6) {
                 Text("\(title) 정류장 전체 보기")
-                    .font(.system(size: 13, weight: .semibold))
+                    .dgFont(.footnote, weight: .semibold)
                     .foregroundStyle(Tokens.fg)
                     .lineLimit(1)
                 Spacer()
@@ -316,7 +316,7 @@ struct HomeAroundView: View {
             .frame(maxWidth: .infinity, minHeight: Tokens.touch)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pressableRow)
         .accessibilityLabel("\(title) 정류장 전체 보기")
     }
 
@@ -325,10 +325,10 @@ struct HomeAroundView: View {
     private var aroundHeader: some View {
         HStack(spacing: 6) {
             Text(headerTitle)
-                .font(.system(size: 15, weight: .bold))
+                .dgFont(.body, weight: .bold)
             if !headerCountText.isEmpty {
                 Text(headerCountText)
-                    .font(.system(size: 13, weight: .semibold).monospacedDigit())
+                    .dgFont(.footnote, weight: .semibold).monospacedDigit()
                     .foregroundStyle(Tokens.muted)
             }
             Spacer()
@@ -369,7 +369,7 @@ struct HomeAroundView: View {
                     } label: {
                         ArrivalRow(arrival: HomeHelpers.formattedArrival(arrival), first: false)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.pressableRow)
                 }
             }
 
@@ -484,7 +484,7 @@ private struct AroundBusCard: View {
                     Spacer(minLength: 0)
                     if !row.distText.isEmpty {
                         Text(row.distText)
-                            .font(.system(size: 17, weight: .bold).monospacedDigit())
+                            .dgFont(.headline, weight: .bold).monospacedDigit()
                             .foregroundStyle(row.trend == .toward ? Tokens.accent : Tokens.fg)
                             .lineLimit(1)
                             .minimumScaleFactor(0.75)
@@ -492,13 +492,13 @@ private struct AroundBusCard: View {
                 }
                 HStack(spacing: 8) {
                     Text(row.title)
-                        .font(.system(size: 12, weight: .medium))
+                        .dgFont(.caption, weight: .medium)
                         .foregroundStyle(Tokens.fg)
                         .lineLimit(1)
                     Spacer(minLength: 0)
                     if !row.stateText.isEmpty {
                         Text(row.stateText)
-                            .font(.system(size: 12, weight: row.trend == .toward ? .semibold : .regular))
+                            .dgFont(.caption, weight: row.trend == .toward ? .semibold : .regular)
                             .foregroundStyle(row.trend == .toward ? Tokens.accent : Tokens.muted)
                             .lineLimit(1)
                             .fixedSize()
@@ -506,7 +506,7 @@ private struct AroundBusCard: View {
                 }
                 if !meta.isEmpty {
                     Text(meta)
-                        .font(.system(size: 12))
+                        .dgFont(.caption)
                         .foregroundStyle(Tokens.muted)
                         .lineLimit(1)
                 }
@@ -523,7 +523,7 @@ private struct AroundBusCard: View {
             .opacity(row.trend == .away && !selected ? 0.6 : 1)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pressable)
         .accessibilityLabel(accessibilityText)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -550,12 +550,12 @@ private struct HomeAroundBusRow: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(row.title)
-                        .font(.system(size: 15, weight: .medium))
+                        .dgFont(.body, weight: .medium)
                         .foregroundStyle(Tokens.fg)
                         .lineLimit(1)
                     if !visibleMeta.isEmpty {
                         Text(visibleMeta)
-                            .font(.system(size: 12))
+                            .dgFont(.caption)
                             .foregroundStyle(Tokens.muted)
                             .lineLimit(1)
                     }
@@ -578,7 +578,7 @@ private struct HomeAroundBusRow: View {
                             }
                             if !row.stateText.isEmpty {
                                 Text(row.stateText)
-                                    .font(.system(size: 12, weight: row.trend == .toward ? .semibold : .regular))
+                                    .dgFont(.caption, weight: row.trend == .toward ? .semibold : .regular)
                                     .lineLimit(1)
                             }
                         }
@@ -591,7 +591,7 @@ private struct HomeAroundBusRow: View {
             .opacity(row.trend == .away ? 0.6 : 1)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pressableRow)
         .accessibilityLabel(accessibilityText)
     }
 }

@@ -82,11 +82,12 @@ struct RootView: View {
             }
             Button("닫기", role: .cancel) { clusterBuses = nil }
         }
+        .sensoryFeedback(.error, trigger: router.errorTick)
         .onChange(of: auth.state, initial: true) { _, _ in showLogin = needsLogin }
         .onChange(of: home.state, initial: true) { _, _ in publishWidget() }
         .onChange(of: favorites.state) { _, _ in publishWidget() }
-        .onChange(of: location.denied) { _, d in if d { router.toast("위치 권한이 꺼져 있어요. 설정에서 켜 주세요") } }
-        .onChange(of: location.errorMessage) { _, msg in if let msg { router.toast(msg) } }
+        .onChange(of: location.denied) { _, d in if d { router.toast("위치 권한이 꺼져 있어요. 설정에서 켜 주세요", error: true) } }
+        .onChange(of: location.errorMessage) { _, msg in if let msg { router.toast(msg, error: true) } }
         .onChange(of: locationKey) { _, _ in handleFirstGpsFix() }
         .onChange(of: mapModel.route == nil) { _, isHome in
             if isHome { mapModel.motion = env.backend.motionHome() }
@@ -341,13 +342,13 @@ struct RootView: View {
                 Spacer()
                 Button(action: action) {
                     Text(title)
-                        .font(.system(size: 14, weight: .semibold))
+                        .dgFont(.subhead, weight: .semibold)
                         .foregroundStyle(Tokens.fg)
                         .lineLimit(1)
                         .padding(.horizontal, 16).frame(minHeight: Tokens.touch)
                         .glassSurface(cornerRadius: Tokens.touch / 2, interactive: true)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.pressable)
                 .padding(.horizontal, wide ? 12 : 68)
                 .padding(.bottom, wide ? 12 : sheetTop + 12)
             }
@@ -382,7 +383,7 @@ struct RootView: View {
             router.focusMap(lat: c.latitude, lng: c.longitude, zoom: 16)
             home.send(.backToMe)
         } else if location.denied {
-            router.toast("위치 권한이 꺼져 있어요. 설정에서 켜 주세요")
+            router.toast("위치 권한이 꺼져 있어요. 설정에서 켜 주세요", error: true)
         } else {
             location.request()
             router.toast("현재 위치를 확인하는 중이에요")

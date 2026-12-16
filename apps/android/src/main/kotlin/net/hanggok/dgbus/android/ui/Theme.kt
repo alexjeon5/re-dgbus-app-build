@@ -16,66 +16,41 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import net.hanggok.dgbus.design.DgbusTokens
 import net.hanggok.dgbus.store.ThemePref
 
 private val LocalIsDarkTheme = staticCompositionLocalOf<Boolean?> { null }
 
+private fun scaleStyle(size: Int, weight: Int, tracking: Double, lineHeightRatio: Float) = TextStyle(
+    fontFamily = FontFamily.Default,
+    fontWeight = FontWeight(weight),
+    fontSize = size.sp,
+    lineHeight = (size * lineHeightRatio).sp,
+    letterSpacing = tracking.em,
+)
+
+private val TitleStyle = DgbusTokens.Typography.Scale.Title.let { scaleStyle(it.size, it.weight, it.tracking, 1.27f) }
+private val HeadlineStyle = DgbusTokens.Typography.Scale.Headline.let { scaleStyle(it.size, it.weight, it.tracking, 1.41f) }
+private val BodyStyle = DgbusTokens.Typography.Scale.Body.let {
+    scaleStyle(it.size, it.weight, it.tracking, DgbusTokens.Typography.Body.lineHeight.toFloat())
+}
+private val SubheadStyle = DgbusTokens.Typography.Scale.Subhead.let { scaleStyle(it.size, it.weight, it.tracking, 1.36f) }
+private val FootnoteStyle = DgbusTokens.Typography.Scale.Footnote.let { scaleStyle(it.size, it.weight, it.tracking, 1.38f) }
+private val CaptionStyle = DgbusTokens.Typography.Scale.Caption.let { scaleStyle(it.size, it.weight, it.tracking, 1.33f) }
+
+/** Material slots filled from the token type scale (title, headline, body, subhead, footnote, caption). */
 private val DgTypography = Typography(
-    titleLarge = TextStyle(
-        fontFamily = FontFamily.Default,
-        fontWeight = DgTokens.Type.strongWeight,
-        fontSize = 22.sp,
-        lineHeight = 28.sp,
-    ),
-    titleMedium = TextStyle(
-        fontFamily = FontFamily.Default,
-        fontWeight = DgTokens.Type.strongWeight,
-        fontSize = 17.sp,
-        lineHeight = 24.sp,
-    ),
-    titleSmall = TextStyle(
-        fontFamily = FontFamily.Default,
-        fontWeight = DgTokens.Type.strongWeight,
-        fontSize = DgTokens.Type.bodySize,
-        lineHeight = DgTokens.Type.bodyLineHeight,
-    ),
-    bodyLarge = TextStyle(
-        fontFamily = FontFamily.Default,
-        fontWeight = FontWeight.Normal,
-        fontSize = DgTokens.Type.bodySize,
-        lineHeight = DgTokens.Type.bodyLineHeight,
-    ),
-    bodyMedium = TextStyle(
-        fontFamily = FontFamily.Default,
-        fontWeight = FontWeight.Normal,
-        fontSize = DgTokens.Type.bodySize,
-        lineHeight = DgTokens.Type.bodyLineHeight,
-    ),
-    bodySmall = TextStyle(
-        fontFamily = FontFamily.Default,
-        fontWeight = FontWeight.Normal,
-        fontSize = DgTokens.Type.smallSize,
-        lineHeight = 18.sp,
-    ),
-    labelLarge = TextStyle(
-        fontFamily = FontFamily.Default,
-        fontWeight = DgTokens.Type.strongWeight,
-        fontSize = DgTokens.Type.smallSize,
-        lineHeight = 18.sp,
-    ),
-    labelMedium = TextStyle(
-        fontFamily = FontFamily.Default,
-        fontWeight = FontWeight.Medium,
-        fontSize = DgTokens.Type.chipSize,
-        lineHeight = 16.sp,
-    ),
-    labelSmall = TextStyle(
-        fontFamily = FontFamily.Default,
-        fontWeight = FontWeight.Normal,
-        fontSize = DgTokens.Type.chipSize,
-        lineHeight = 16.sp,
-    ),
+    titleLarge = TitleStyle,
+    titleMedium = HeadlineStyle,
+    titleSmall = SubheadStyle,
+    bodyLarge = BodyStyle,
+    bodyMedium = BodyStyle,
+    bodySmall = FootnoteStyle,
+    labelLarge = SubheadStyle.copy(fontSize = FootnoteStyle.fontSize, lineHeight = FootnoteStyle.lineHeight),
+    labelMedium = CaptionStyle.copy(fontWeight = FontWeight.Medium),
+    labelSmall = CaptionStyle,
 )
 
 private val DgShapes = Shapes(
@@ -83,7 +58,7 @@ private val DgShapes = Shapes(
     small = RoundedCornerShape(DgTokens.Radius.control),
     medium = RoundedCornerShape(DgTokens.Radius.block),
     large = RoundedCornerShape(DgTokens.Radius.panel),
-    extraLarge = RoundedCornerShape(DgTokens.Radius.panel),
+    extraLarge = RoundedCornerShape(DgTokens.Radius.sheet),
 )
 
 private fun DgColors.toMaterialColorScheme(dark: Boolean) = if (dark) {

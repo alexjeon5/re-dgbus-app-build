@@ -2,7 +2,7 @@ package net.hanggok.dgbus.android
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import net.hanggok.dgbus.android.ui.dgClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -102,7 +102,7 @@ fun ClusterPopover(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = DgTokens.Size.touch)
-                        .clickable(role = Role.Button) { onPick(v) }
+                        .dgClickable(role = Role.Button) { onPick(v) }
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),

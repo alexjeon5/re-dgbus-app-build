@@ -73,7 +73,7 @@ struct StopCurrentBlock: View {
                 Button(action: onTapRoute) {
                     cardContent
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.pressableRow)
                 .accessibilityLabel("노선도 보기")
             } else {
                 cardContent
@@ -102,7 +102,7 @@ struct StopCurrentBlock: View {
     private var cardContent: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(block.title)
-                .font(.system(size: 13, weight: .semibold))
+                .dgFont(.footnote, weight: .semibold)
                 .foregroundStyle(Tokens.fg)
                 .lineLimit(1)
 
@@ -131,7 +131,7 @@ struct StopCurrentBlock: View {
             }
             if !split.text.isEmpty {
                 Text(split.text)
-                    .font(.system(size: 13, weight: .medium))
+                    .dgFont(.footnote, weight: .medium)
                     .foregroundStyle(Tokens.fg)
                     .lineLimit(1)
             }
@@ -141,7 +141,7 @@ struct StopCurrentBlock: View {
             Spacer(minLength: 4)
             if showVehicleNo, let vno = bus.vehicleNo, !vno.isEmpty {
                 Text(vno)
-                    .font(.system(size: 12, weight: .medium).monospacedDigit())
+                    .dgFont(.caption, weight: .medium).monospacedDigit()
                     .foregroundStyle(Tokens.muted)
                     .fixedSize()
             }
@@ -158,7 +158,7 @@ struct StopActionButton: View {
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 13, weight: primary ? .semibold : .regular))
+                .dgFont(.footnote, weight: primary ? .semibold : .regular)
                 .foregroundStyle(primary ? Tokens.bg : Tokens.fg)
                 .lineLimit(1)
                 .padding(.horizontal, 16)
@@ -172,7 +172,7 @@ struct StopActionButton: View {
                 .frame(minHeight: Tokens.touch)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pressableSmall)
     }
 }
 

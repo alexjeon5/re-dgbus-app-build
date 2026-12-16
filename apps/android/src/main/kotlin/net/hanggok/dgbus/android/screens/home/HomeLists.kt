@@ -1,7 +1,9 @@
 package net.hanggok.dgbus.android
 
+import net.hanggok.dgbus.android.ui.DgHaptic
+import net.hanggok.dgbus.android.ui.rememberDgHaptics
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import net.hanggok.dgbus.android.ui.dgClickable
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -92,7 +94,7 @@ private fun HomeRefreshButton(loading: Boolean, onClick: () -> Unit) {
             modifier = Modifier
                 .size(DgTokens.Size.touch)
                 .clip(RoundedCornerShape(DgTokens.Radius.pill))
-                .clickable(role = Role.Button, onClick = onClick),
+                .dgClickable(role = Role.Button, onClick = onClick),
             contentAlignment = Alignment.Center,
         ) {
             CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Dg.colors.accent)
@@ -123,6 +125,7 @@ internal fun HomeFavoritesList(
     modifier: Modifier = Modifier,
 ) {
     val colors = Dg.colors
+    val haptics = rememberDgHaptics()
     val stopCards = homeOrderedStopCards(state.favoriteCards, favs, sort, anchor)
     val routeFavs = favs.filter { it.kind == FavoriteKind.Route }
     val loading = state.favoriteCards.any { it.loading } || extras.nearCard?.loading == true
@@ -261,7 +264,7 @@ internal fun HomeFavoritesList(
                                 .defaultMinSize(minHeight = DgTokens.Size.touch)
                                 .clip(shape)
                                 .background(if (on) colors.accent else colors.bg2)
-                                .clickable(role = Role.Tab) { store.selectNearStop(stop.bsId) }
+                                .dgClickable(role = Role.Tab) { store.selectNearStop(stop.bsId) }
                                 .semantics { selected = on }
                                 .padding(horizontal = 12.dp, vertical = 6.dp),
                             verticalArrangement = Arrangement.Center,
@@ -352,7 +355,7 @@ internal fun HomeFavoritesList(
                                 modifier = Modifier
                                     .defaultMinSize(minWidth = DgTokens.Size.touch, minHeight = DgTokens.Size.touch)
                                     .clip(RoundedCornerShape(DgTokens.Radius.control))
-                                    .clickable(role = Role.Button) {
+                                    .dgClickable(role = Role.Button) {
                                         val id = homeFavoriteRouteId(f)
                                         if (id != null) {
                                             openRoute(id, homeFavoriteRouteNo(f), f.routeTCd)
@@ -391,7 +394,7 @@ internal fun HomeFavoritesList(
                         modifier = Modifier
                             .weight(1f)
                             .defaultMinSize(minHeight = DgTokens.Size.touch)
-                            .clickable(role = Role.Button) {
+                            .dgClickable(role = Role.Button) {
                                 // Opening a recent moves it to the front, like the web.
                                 recentsPush.push(item)
                                 when (item) {
@@ -428,7 +431,7 @@ internal fun HomeFavoritesList(
                                     favorites.toggleStop(item.bsId, item.bsNm, c?.lat, c?.lng)
                                 }
                                 is RecentItem.Route -> favorites.toggleRoute(item.routeNo, item.routeId, item.routeTCd.orEmpty(), null)
-                            }
+                            }.let { on -> if (on) haptics.perform(DgHaptic.FavoriteOn) }
                         },
                     )
                     HomeIconAction(DgIcons.Close, "삭제", { recentStore.remove(item) }, tint = colors.muted)

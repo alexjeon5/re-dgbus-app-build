@@ -1,5 +1,7 @@
 package net.hanggok.dgbus.android
 
+import net.hanggok.dgbus.android.ui.DgHaptic
+import net.hanggok.dgbus.android.ui.rememberDgHaptics
 import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -115,6 +117,10 @@ fun RouteScreen(
     val favItems by dgbus.favorites.items.collectAsStateWithLifecycle()
     val fix by LocationHub.fix.collectAsStateWithLifecycle()
     val latestState by rememberUpdatedState(state)
+    val haptics = rememberDgHaptics()
+    LaunchedEffect(state.mode == LiveMode.Error) {
+        if (state.mode == LiveMode.Error) haptics.perform(DgHaptic.Error)
+    }
 
     // ---- ride ----
     val rc = remember(store) { rideControllerFor(dgbus, store) }
@@ -332,7 +338,8 @@ fun RouteScreen(
                 favorite = isFav,
                 onBack = onBack,
                 onToggleFavorite = {
-                    dgbus.favorites.toggleRoute(state.routeNo, favoriteRouteId(state), favoriteRouteTCd(state), state.dir)
+                    val on = dgbus.favorites.toggleRoute(state.routeNo, favoriteRouteId(state), favoriteRouteTCd(state), state.dir)
+                    if (on) haptics.perform(DgHaptic.FavoriteOn)
                 },
             )
             if (ride.phase == RidePhase.Prompt) {
@@ -342,7 +349,7 @@ fun RouteScreen(
                 RidePhase.Pick -> RidePickBlock(
                     s = ride,
                     onPickRecent = rc::pick,
-                    onConfirm = rc::confirm,
+                    onConfirm = { rc.confirm(); if (layers.rideAlert) haptics.perform(DgHaptic.AlarmSet) },
                     onCancel = { rc.end() },
                 )
                 RidePhase.Riding -> RideRidingBlock(

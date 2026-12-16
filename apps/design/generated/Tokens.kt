@@ -75,6 +75,7 @@ object DgbusTokens {
         const val control: Int = 10
         const val block: Int = 12
         const val panel: Int = 16
+        const val sheet: Int = 28
         const val pill: Int = 999
     }
 
@@ -99,6 +100,86 @@ object DgbusTokens {
             const val weight: Int = 700
         }
         const val strong: Int = 600
+        object Scale {
+            object Title {
+                const val size: Int = 22
+                const val weight: Int = 700
+                const val tracking: Double = -0.02
+            }
+            object Headline {
+                const val size: Int = 17
+                const val weight: Int = 600
+                const val tracking: Double = -0.01
+            }
+            object Body {
+                const val size: Int = 15
+                const val weight: Int = 400
+                const val tracking: Double = 0.0
+            }
+            object Subhead {
+                const val size: Int = 14
+                const val weight: Int = 600
+                const val tracking: Double = 0.0
+            }
+            object Footnote {
+                const val size: Int = 13
+                const val weight: Int = 400
+                const val tracking: Double = 0.0
+            }
+            object Caption {
+                const val size: Int = 12
+                const val weight: Int = 400
+                const val tracking: Double = 0.01
+            }
+        }
+        const val numbers: String = "tabular"
+    }
+
+    object Motion {
+        val easeOut: List<Double> = listOf(0.23, 1.0, 0.32, 1.0)
+        val easeInOut: List<Double> = listOf(0.77, 0.0, 0.175, 1.0)
+        val easeDrawer: List<Double> = listOf(0.32, 0.72, 0.0, 1.0)
+        const val pressMs: Int = 120
+        const val popMs: Int = 180
+        const val sheetMs: Int = 500
+        const val pressScale: Double = 0.97
+        const val pressScaleSmall: Double = 0.94
+        object Spring {
+            object Default {
+                const val response: Double = 0.35
+                const val damping: Double = 1.0
+            }
+            object Fling {
+                const val response: Double = 0.35
+                const val damping: Double = 0.85
+            }
+            object Push {
+                const val response: Double = 0.38
+                const val damping: Double = 1.0
+            }
+        }
+        const val projectionDecel: Double = 0.998
+        const val rubberBand: Double = 0.55
+        const val flickVelocity: Double = 0.11
+    }
+
+    object Haptic {
+        const val sheetDetent: String = "selection"
+        const val favoriteOn: String = "impactLight"
+        const val alightAlarmSet: String = "success"
+        const val error: String = "error"
+        const val longPress: String = "impactMedium"
+    }
+
+    object Material {
+        object Glass {
+            const val blur: Int = 22
+            const val saturate: Double = 1.8
+            val lightBg: Long = 0xB8FFFFFFL
+            val darkBg: Long = 0xD61C1D21L
+            val edgeLight: Long = 0xB3FFFFFFL
+            val edgeDark: Long = 0x1FFFFFFFL
+        }
     }
 
     object Layout {

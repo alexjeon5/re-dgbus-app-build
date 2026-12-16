@@ -29,18 +29,18 @@ struct RouteStopRow: View {
             HStack(spacing: 8) {
                 stopRail
                 Text(stop.name)
-                    .font(.system(size: 15, weight: highlighted || stop.vehicleHere ? .semibold : .regular))
+                    .dgFont(.body, weight: highlighted || stop.vehicleHere ? .semibold : .regular)
                     .foregroundStyle(passed && !rideTarget ? Tokens.muted : Tokens.fg)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
                 Spacer(minLength: 4)
                 if rideTarget {
                     Text("내릴 곳")
-                        .font(.system(size: 12, weight: .semibold))
+                        .dgFont(.caption, weight: .semibold)
                         .foregroundStyle(Tokens.accent)
                 } else if let dist = distText, !dist.isEmpty {
                     Text(dist)
-                        .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                        .dgFont(.caption, weight: .semibold).monospacedDigit()
                         .foregroundStyle(Tokens.accent)
                 }
                 if !pickMode {
@@ -54,7 +54,7 @@ struct RouteStopRow: View {
                         in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pressableRow)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(stopAccessibilityLabel)
         .accessibilityHint(pickMode ? "내릴 정류장으로 선택" : "노선도 보기")
@@ -168,7 +168,7 @@ struct RouteBusRow: View {
                         }
                         if !filteredMeta.isEmpty {
                             Text(filteredMeta.joined(separator: " · "))
-                                .font(.system(size: 12))
+                                .dgFont(.caption)
                                 .foregroundStyle(Tokens.muted)
                                 .lineLimit(2)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -176,13 +176,13 @@ struct RouteBusRow: View {
                     }
                     if let modelLine {
                         Text(modelLine)
-                            .font(.system(size: 12))
+                            .dgFont(.caption)
                             .foregroundStyle(Tokens.muted)
                             .lineLimit(2)
                     }
                     if let toMeText, !toMeText.isEmpty {
                         Text(toMeText)
-                            .font(.system(size: 12, weight: .semibold))
+                            .dgFont(.caption, weight: .semibold)
                             .foregroundStyle(Tokens.accent)
                             .lineLimit(1)
                     }
@@ -196,7 +196,7 @@ struct RouteBusRow: View {
                         in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pressableRow)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(busAccessibilityLabel)
         .accessibilityHint(followed ? "따라가기 해제" : "이 버스 따라가기")
@@ -205,7 +205,7 @@ struct RouteBusRow: View {
 
     private var plateChip: some View {
         Text(plateText)
-            .font(.system(size: 12, weight: .bold).monospacedDigit())
+            .dgFont(.caption, weight: .bold).monospacedDigit()
             .foregroundStyle(followed ? Tokens.onAccent : Tokens.signFg)
             .lineLimit(1)
             .minimumScaleFactor(0.8)
@@ -260,13 +260,13 @@ struct RouteForkHeadRow: View {
             HStack(spacing: 8) {
                 RouteDashedRail()
                 Text((open ? "▾ " : "▸ ") + label)
-                    .font(.system(size: 13, weight: .semibold))
+                    .dgFont(.footnote, weight: .semibold)
                     .foregroundStyle(Tokens.muted)
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 if busCount > 0 {
                     Text("버스 \(busCount)대")
-                        .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                        .dgFont(.caption, weight: .semibold).monospacedDigit()
                         .foregroundStyle(Tokens.accent)
                 }
             }
@@ -275,7 +275,7 @@ struct RouteForkHeadRow: View {
             .background(Tokens.bg2, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pressableRow)
         .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(busCount > 0 ? "\(label), 버스 \(busCount)대" : label)
@@ -294,7 +294,7 @@ struct RouteForkBranchRow: View {
                 .frame(width: RouteListMetrics.railColumn)
                 .frame(maxHeight: .infinity)
             Text(label)
-                .font(.system(size: 12, weight: .semibold))
+                .dgFont(.caption, weight: .semibold)
                 .foregroundStyle(Tokens.fg)
                 .lineLimit(1)
             Spacer(minLength: 4)
@@ -328,16 +328,16 @@ struct RouteNearPinView: View {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(pin.label)
-                        .font(.system(size: 12, weight: .semibold))
+                        .dgFont(.caption, weight: .semibold)
                         .foregroundStyle(Tokens.accent)
                         .lineLimit(1)
                     Text(pin.stopName)
-                        .font(.system(size: 15, weight: .semibold))
+                        .dgFont(.body, weight: .semibold)
                         .foregroundStyle(Tokens.fg)
                         .lineLimit(1)
                     if !pin.meta.isEmpty {
                         Text(pin.meta)
-                            .font(.system(size: 12))
+                            .dgFont(.caption)
                             .foregroundStyle(Tokens.muted)
                             .lineLimit(1)
                     }
@@ -358,7 +358,7 @@ struct RouteNearPinView: View {
             .background(Tokens.accentSoft, in: RoundedRectangle(cornerRadius: Tokens.radiusBlock, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: Tokens.radiusBlock, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pressableRow)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(pin.label) \(pin.stopName), \(pin.meta), \(pin.eta)")
         .accessibilityHint("정류장 도착 정보 보기")
@@ -401,12 +401,12 @@ struct RouteGapStripView: View {
 
             HStack(spacing: 8) {
                 Text(strip.startName)
-                    .font(.system(size: 12))
+                    .dgFont(.caption)
                     .foregroundStyle(Tokens.muted)
                     .lineLimit(1)
                 Spacer(minLength: 8)
                 Text(strip.endName)
-                    .font(.system(size: 12))
+                    .dgFont(.caption)
                     .foregroundStyle(Tokens.muted)
                     .lineLimit(1)
             }

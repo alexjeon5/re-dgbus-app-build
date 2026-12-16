@@ -3,7 +3,7 @@ package net.hanggok.dgbus.android.screens.route
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import net.hanggok.dgbus.android.ui.dgClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -117,7 +117,7 @@ internal fun DirTabs(tabs: List<DirTabUi>, active: String?, onPick: (String) -> 
                     .heightIn(min = 38.dp)
                     .clip(tabShape)
                     .then(if (on) Modifier.background(colors.bg).border(0.5.dp, colors.line, tabShape) else Modifier)
-                    .clickable(role = Role.Tab) { onPick(t.dir) }
+                    .dgClickable(role = Role.Tab) { onPick(t.dir) }
                     .padding(horizontal = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center,
@@ -161,7 +161,7 @@ internal fun BranchChips(chips: List<BranchChip>, onPick: (String?) -> Unit) {
 internal fun RouteChip(label: String, selected: Boolean, onClick: () -> Unit) {
     val colors = Dg.colors
     val shape = RoundedCornerShape(DgTokens.Radius.pill)
-    Box(modifier = Modifier.heightIn(min = DgTokens.Size.touch).clip(shape).clickable(role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) {
+    Box(modifier = Modifier.heightIn(min = DgTokens.Size.touch).clip(shape).dgClickable(role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) {
         Box(
             modifier = Modifier
                 .heightIn(min = DgTokens.Size.chip)
@@ -194,7 +194,7 @@ internal fun NearPinCard(pin: NearPinUi, onClick: () -> Unit, modifier: Modifier
             .padding(horizontal = 12.dp, vertical = 4.dp)
             .clip(shape)
             .background(colors.bg2)
-            .clickable(role = Role.Button, onClick = onClick)
+            .dgClickable(role = Role.Button, onClick = onClick)
             .heightIn(min = DgTokens.Size.touch)
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -269,7 +269,7 @@ internal fun RouteNotes(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = DgTokens.Size.touch)
-                    .clickable(role = Role.Button, onClick = onToggle)
+                    .dgClickable(role = Role.Button, onClick = onToggle)
                     .padding(horizontal = 16.dp, vertical = 3.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -334,7 +334,7 @@ internal fun FollowBar(
 @Composable
 internal fun TextAction(label: String, onClick: () -> Unit) {
     Box(
-        modifier = Modifier.heightIn(min = DgTokens.Size.touch).clip(RoundedCornerShape(DgTokens.Radius.control)).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 10.dp),
+        modifier = Modifier.heightIn(min = DgTokens.Size.touch).clip(RoundedCornerShape(DgTokens.Radius.control)).dgClickable(role = Role.Button, onClick = onClick).padding(horizontal = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(label, color = Dg.colors.muted, fontSize = DgTokens.Type.smallSize, fontWeight = DgTokens.Type.strongWeight, maxLines = 1, softWrap = false)
@@ -352,7 +352,7 @@ internal fun PillButton(label: String, primary: Boolean, enabled: Boolean = true
             .clip(shape)
             .background(if (primary) (if (enabled) colors.accent else colors.bg2) else colors.bg)
             .then(if (primary) Modifier else Modifier.border(1.dp, colors.line, shape))
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .dgClickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center,
     ) {

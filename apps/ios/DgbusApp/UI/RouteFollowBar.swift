@@ -47,25 +47,25 @@ struct RouteFollowBar: View {
             if !isRidingPhase, let follow {
                 if !follow.detail.isEmpty {
                     Text(follow.detail)
-                        .font(.system(size: 13))
+                        .dgFont(.footnote)
                         .foregroundStyle(Tokens.fg)
                         .lineLimit(2)
                 }
                 if let toMe = follow.toMe, !toMe.isEmpty {
                     Text(toMe)
-                        .font(.system(size: 13, weight: .semibold))
+                        .dgFont(.footnote, weight: .semibold)
                         .foregroundStyle(Tokens.accent)
                         .lineLimit(2)
                 }
                 if follow.canRide {
                     Button(action: onStartRide) {
                         Text("탑승하기")
-                            .font(.system(size: 15, weight: .semibold))
+                            .dgFont(.body, weight: .semibold)
                             .foregroundStyle(Tokens.onAccent)
                             .frame(maxWidth: .infinity, minHeight: Tokens.touch)
                             .background(Tokens.accent, in: RoundedRectangle(cornerRadius: Tokens.radiusControl, style: .continuous))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.pressable)
                     .accessibilityLabel("탑승하기")
                 }
             }
@@ -104,7 +104,7 @@ struct RouteFollowBar: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(displayTitle)
-                    .font(.system(size: 15, weight: .bold))
+                    .dgFont(.body, weight: .bold)
                     .foregroundStyle(Tokens.fg)
                     .lineLimit(1)
                 if let follow, !follow.status.isEmpty {
@@ -115,7 +115,7 @@ struct RouteFollowBar: View {
                 }
                 if let vehLine = follow?.vehLine, !vehLine.isEmpty, layers[.vehType] {
                     Text(vehLine)
-                        .font(.system(size: 12))
+                        .dgFont(.caption)
                         .foregroundStyle(Tokens.muted)
                         .lineLimit(2)
                 }
@@ -125,7 +125,7 @@ struct RouteFollowBar: View {
             if !isRidingPhase {
                 Button(action: onUnfollow) {
                     Text("그만 보기")
-                        .font(.system(size: 12, weight: .semibold))
+                        .dgFont(.caption, weight: .semibold)
                         .foregroundStyle(Tokens.fg)
                         .padding(.horizontal, 12)
                         .frame(minHeight: Tokens.touch)
@@ -136,7 +136,7 @@ struct RouteFollowBar: View {
                         )
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.pressable)
                 .accessibilityLabel("따라가기 해제")
             }
         }
@@ -154,7 +154,7 @@ struct RouteLiveStatusLine: View {
                 .fill(stale ? Tokens.muted : Tokens.accent)
                 .frame(width: 6, height: 6)
             Text(text)
-                .font(.system(size: 12))
+                .dgFont(.caption)
                 .foregroundStyle(stale ? Tokens.muted.opacity(0.75) : Tokens.muted)
                 .lineLimit(1)
         }

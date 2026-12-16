@@ -125,6 +125,7 @@ private struct StopContent: View {
             }
         }
         .foregroundStyle(Tokens.fg)
+        .sensoryFeedback(.impact(weight: .light), trigger: isFavorite) { old, new in !old && new }
         .onAppear {
             publish()
             recordRecentIfNeeded()
@@ -185,14 +186,14 @@ private struct StopContent: View {
                     .frame(minHeight: Tokens.touch)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.pressable)
                 .accessibilityLabel("\(prev.routeNo) 화면으로 돌아가기")
 
                 DgIconView(icon: .chevronRight, size: 14)
                     .foregroundStyle(Tokens.muted)
 
                 Text(store.state.name)
-                    .font(.system(size: 13, weight: .semibold))
+                    .dgFont(.footnote, weight: .semibold)
                     .foregroundStyle(Tokens.muted)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -201,14 +202,14 @@ private struct StopContent: View {
                     HStack(spacing: 4) {
                         DgIconView(icon: .back, size: 20)
                         Text("뒤로")
-                            .font(.system(size: 14, weight: .semibold))
+                            .dgFont(.subhead, weight: .semibold)
                     }
                     .foregroundStyle(Tokens.fg)
                     .padding(.horizontal, 6)
                     .frame(minHeight: Tokens.touch)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.pressable)
                 .accessibilityLabel("뒤로 돌아가기")
                 Spacer(minLength: 4)
             }
@@ -237,7 +238,7 @@ private struct StopContent: View {
 
                 if layers.state[.showStopNo], let wincId = store.state.wincId, !wincId.isEmpty {
                     Text("번호 \(wincId)")
-                        .font(.system(size: 12))
+                        .dgFont(.caption)
                         .foregroundStyle(Tokens.muted)
                         .lineLimit(1)
                 }
@@ -289,7 +290,7 @@ private struct StopContent: View {
             .frame(width: Tokens.touch, height: Tokens.touch)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pressableSmall)
         .disabled(isRefreshDisabled)
         .accessibilityLabel("새로고침")
     }
@@ -301,7 +302,7 @@ private struct StopContent: View {
             router.push(.stop(opp.id))
         } label: {
             Text(title)
-                .font(.system(size: 13, weight: .semibold))
+                .dgFont(.footnote, weight: .semibold)
                 .foregroundStyle(Tokens.fg)
                 .lineLimit(1)
                 .padding(.horizontal, 10)
@@ -313,7 +314,7 @@ private struct StopContent: View {
                 .frame(minHeight: Tokens.touch)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pressableSmall)
         .accessibilityLabel(opp.name.isEmpty ? "건너편 정류장" : "건너편 \(opp.name)")
     }
 
@@ -364,19 +365,19 @@ private struct StopContent: View {
     private func errorState(_ message: String) -> some View {
         VStack(spacing: 10) {
             Text(message)
-                .font(.system(size: 13))
+                .dgFont(.footnote)
                 .foregroundStyle(Tokens.muted)
                 .multilineTextAlignment(.center)
             Button { triggerRefresh() } label: {
                 Text("다시 시도")
-                    .font(.system(size: 14, weight: .semibold))
+                    .dgFont(.subhead, weight: .semibold)
                     .foregroundStyle(Tokens.fg)
                     .padding(.horizontal, 16)
                     .frame(minHeight: Tokens.touch)
                     .background(Tokens.bg2, in: RoundedRectangle(cornerRadius: Tokens.radiusControl, style: .continuous))
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.pressable)
             .disabled(isRefreshDisabled)
             .accessibilityLabel("다시 시도")
         }
@@ -396,23 +397,23 @@ private struct StopContent: View {
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                     Text(line)
-                        .font(.system(size: 12))
+                        .dgFont(.caption)
                         .foregroundStyle(Tokens.muted)
                 }
                 if needsExtraErrorLine {
                     Text(err)
-                        .font(.system(size: 12))
+                        .dgFont(.caption)
                         .foregroundStyle(Tokens.err)
                 }
                 if showInlineError {
                     Button { triggerRefresh() } label: {
                         Text("다시 시도")
-                            .font(.system(size: 13, weight: .semibold))
+                            .dgFont(.footnote, weight: .semibold)
                             .foregroundStyle(Tokens.accent)
                             .frame(minHeight: Tokens.touch)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.pressable)
                     .disabled(isRefreshDisabled)
                     .accessibilityLabel("다시 시도")
                 }

@@ -3,7 +3,7 @@ package net.hanggok.dgbus.android.screens.route
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import net.hanggok.dgbus.android.ui.dgClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -107,7 +107,7 @@ internal fun RouteStopRow(
             .heightIn(min = DgTokens.Size.touch)
             .clip(shape)
             .then(if (highlight) Modifier.background(colors.accentSoft) else Modifier)
-            .clickable(enabled = s.bsId != null, role = Role.Button, onClick = onClick)
+            .dgClickable(enabled = s.bsId != null, role = Role.Button, onClick = onClick)
             .padding(end = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -170,7 +170,7 @@ internal fun RouteBusRow(
             .heightIn(min = DgTokens.Size.touch)
             .clip(shape)
             .then(if (row.followed) Modifier.background(colors.accentSoft) else Modifier)
-            .clickable(role = Role.Button, onClick = onClick)
+            .dgClickable(role = Role.Button, onClick = onClick)
             .padding(end = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -263,7 +263,7 @@ internal fun RouteForkHead(row: RouteListRowUi.ForkHead, onClick: () -> Unit, mo
             .fillMaxWidth()
             .heightIn(min = DgTokens.Size.touch)
             .clip(RoundedCornerShape(DgTokens.Radius.control))
-            .clickable(role = Role.Button, onClick = onClick)
+            .dgClickable(role = Role.Button, onClick = onClick)
             .padding(start = TrackWidth, end = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),

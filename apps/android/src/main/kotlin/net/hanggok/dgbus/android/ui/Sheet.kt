@@ -1,10 +1,14 @@
 package net.hanggok.dgbus.android.ui
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.PointerEventPass
+import kotlinx.coroutines.CoroutineStart
+import net.hanggok.dgbus.design.DgbusTokens
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -41,23 +45,61 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
-/** Fling speed (px/s) above which a drag moves one snap in its direction instead of settling on the nearest. */
-internal const val SNAP_FLING_PX_PER_SEC = 900f
+/** Deceleration rate of the momentum projection (iOS `UIScrollView.DecelerationRate.normal`). */
+internal const val PROJECTION_DECELERATION = 0.998f
+
+/** A release faster than this (dp per millisecond) always moves at least one snap. */
+internal const val FLICK_DP_PER_MS = 0.11f
+
+/** Release speed (dp/s) above which the settle spring gets a little bounce. */
+internal const val BOUNCE_DP_PER_SEC = 900f
+
+/** Where a release at [current] with [velocity] (same unit per second) would coast to rest. */
+internal fun projectedPosition(current: Float, velocity: Float, deceleration: Float = PROJECTION_DECELERATION): Float =
+    current + (velocity / 1000f) * deceleration / (1f - deceleration)
 
 /**
  * Which of the ascending [snaps] heights to settle on after a drag ended at [heightPx].
- * [velocityPxPerSec] is the vertical finger velocity (negative = up = taller).
+ * [velocityPxPerSec] is the vertical finger velocity (negative = up = taller); [density] converts the
+ * flick threshold from dp. The sheet settles on the snap nearest to where its momentum would carry it;
+ * a flick faster than [FLICK_DP_PER_MS] moves at least one snap in its direction.
  */
-internal fun settleSnapIndex(snaps: List<Float>, heightPx: Float, velocityPxPerSec: Float): Int {
+internal fun settleSnapIndex(snaps: List<Float>, heightPx: Float, velocityPxPerSec: Float, density: Float = 1f): Int {
     if (snaps.isEmpty()) return 0
-    val nearest = snaps.indices.minByOrNull { abs(snaps[it] - heightPx) } ?: 0
-    if (abs(velocityPxPerSec) < SNAP_FLING_PX_PER_SEC) return nearest
-    return if (velocityPxPerSec < 0f) {
-        snaps.indexOfFirst { it > heightPx + 8f }.takeIf { it >= 0 } ?: snaps.lastIndex
+    val growth = -velocityPxPerSec
+    val projected = projectedPosition(heightPx, growth)
+    val nearest = snaps.indices.minByOrNull { abs(snaps[it] - projected) } ?: 0
+    if (abs(velocityPxPerSec) < FLICK_DP_PER_MS * 1000f * density) return nearest
+    return if (growth > 0f) {
+        val above = snaps.indexOfFirst { it > heightPx + 8f }.takeIf { it >= 0 } ?: snaps.lastIndex
+        maxOf(nearest, above)
     } else {
-        snaps.indexOfLast { it < heightPx - 8f }.takeIf { it >= 0 } ?: 0
+        val below = snaps.indexOfLast { it < heightPx - 8f }.takeIf { it >= 0 } ?: 0
+        minOf(nearest, below)
     }
 }
+
+/** Rubber band: how far the sheet follows a drag of [x] px past an edge with [space] px left to give. */
+internal fun rubberBandOffset(x: Float, space: Float, coefficient: Float = RUBBER_BAND): Float {
+    if (x <= 0f || space <= 0f) return 0f
+    return x * space * coefficient / (space + coefficient * x)
+}
+
+private val RUBBER_BAND = DgbusTokens.Motion.rubberBand.toFloat()
+
+/** Sheet height shown for an unbounded drag height [raw]: 1:1 between the snaps, banded past the first and last. */
+internal fun rubberBandedHeight(raw: Float, lowest: Float, highest: Float, totalPx: Float): Float = when {
+    raw > highest -> highest + rubberBandOffset(raw - highest, totalPx - highest)
+    raw < lowest -> lowest - rubberBandOffset(lowest - raw, lowest)
+    else -> raw
+}
+
+/** Settle spring: critically damped, a slight overshoot after a fast fling. Response 0.35 s. */
+internal fun settleSpringDamping(velocityPxPerSec: Float, density: Float): Float =
+    if (abs(velocityPxPerSec) > BOUNCE_DP_PER_SEC * density) DgbusTokens.Motion.Spring.Fling.damping.toFloat() else 1f
+
+/** Stiffness of a spring with response [DgbusTokens.Motion.Spring.Default.response]: (2π / response)². */
+internal val SETTLE_STIFFNESS: Float = ((2 * Math.PI / DgbusTokens.Motion.Spring.Default.response).let { it * it }).toFloat()
 
 /** Handle tap: cycle forward through the snaps, back to the lowest after the last. */
 internal fun nextSnapIndex(current: Int, count: Int): Int = if (count <= 0) 0 else (current + 1) % count
@@ -140,9 +182,12 @@ fun DgSheet(
         val anim = remember { Animatable(set.heightOf(index)) }
         var dragging by remember { mutableStateOf(false) }
         var dragPx by remember { mutableFloatStateOf(0f) }
+        val gesture = remember { SheetGesture() }
         val currentSet by rememberUpdatedState(set)
         val reportSettled by rememberUpdatedState(onSettledHeight)
         val reportSnap by rememberUpdatedState(onSnapChanged)
+        val haptics = rememberDgHaptics()
+        val density1 = density.density
 
         LaunchedEffect(set) {
             val target = set.heightOf(index)
@@ -150,7 +195,8 @@ fun DgSheet(
             reportSettled(target.toInt())
         }
 
-        fun animateToCaller(i: Int) {
+        /** Springs to caller snap [i], seeded with the release [velocity] (px/s, height direction). */
+        fun animateToCaller(i: Int, velocity: Float = 0f) {
             val s = currentSet
             val clamped = i.coerceIn(0, (s.heights.size - 1).coerceAtLeast(0))
             val changed = clamped != index
@@ -160,7 +206,23 @@ fun DgSheet(
             if (changed) reportSnap(clamped)
             scope.launch {
                 if (reduced) anim.snapTo(target)
-                else anim.animateTo(target, spring(stiffness = Spring.StiffnessMediumLow))
+                else anim.animateTo(
+                    target,
+                    spring(dampingRatio = settleSpringDamping(velocity, density1), stiffness = SETTLE_STIFFNESS),
+                    initialVelocity = velocity,
+                )
+            }
+        }
+
+        /** Release at displayed height [fromPx]: decide the detent, tick once, then let the spring finish. */
+        fun settleFrom(fromPx: Float, fingerVelocity: Float) {
+            val s = currentSet
+            val snapIdx = settleSnapIndex(s.snaps, fromPx, fingerVelocity, density1)
+            if (snapIdx != s.snapIndexOf(index)) haptics.perform(DgHaptic.DetentChange)
+            scope.launch {
+                anim.snapTo(fromPx)
+                dragging = false
+                animateToCaller(s.callerIndexOf(snapIdx), velocity = -fingerVelocity)
             }
         }
 
@@ -168,22 +230,31 @@ fun DgSheet(
             if (requestSnap != null) animateToCaller(requestSnap)
         }
 
+        // Touch-down anywhere on the sheet catches a running settle: the spring stops where it is, no jump.
+        val catchModifier = Modifier.pointerInput(Unit) {
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                gesture.dragged = false
+                gesture.caught = anim.isRunning
+                if (gesture.caught) scope.launch(start = CoroutineStart.UNDISPATCHED) { anim.snapTo(anim.value) }
+                do {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                } while (event.changes.any { it.pressed })
+                if (gesture.caught && !gesture.dragged) settleFrom(anim.value, 0f)
+            }
+        }
+
         val dragModifier = Modifier.pointerInput(Unit) {
             val tracker = VelocityTracker()
             var total = 0f
             val endDrag = { velocity: Float ->
-                val s = currentSet
-                val snapIdx = settleSnapIndex(s.snaps, dragPx, velocity)
-                scope.launch {
-                    anim.snapTo(dragPx)
-                    dragging = false
-                    animateToCaller(s.callerIndexOf(snapIdx))
-                }
-                Unit
+                settleFrom(dragPx, velocity)
             }
             detectVerticalDragGestures(
                 onDragStart = {
                     dragging = true
+                    gesture.dragged = true
+                    gesture.raw = anim.value
                     dragPx = anim.value
                     total = 0f
                     tracker.resetTracking()
@@ -194,7 +265,8 @@ fun DgSheet(
                     total += amount
                     tracker.addPosition(change.uptimeMillis, Offset(0f, total))
                     val s = currentSet.snaps
-                    dragPx = (dragPx - amount).coerceIn(s.first(), s.last())
+                    gesture.raw -= amount
+                    dragPx = rubberBandedHeight(gesture.raw, s.first(), s.last(), totalPx)
                 },
                 onDragEnd = { endDrag(tracker.calculateVelocity().y) },
                 onDragCancel = { endDrag(0f) },
@@ -202,7 +274,7 @@ fun DgSheet(
         }
 
         val heightPx = (if (dragging) dragPx else anim.value).coerceIn(0f, totalPx)
-        val shape = RoundedCornerShape(topStart = DgTokens.Radius.panel, topEnd = DgTokens.Radius.panel)
+        val shape = RoundedCornerShape(topStart = DgTokens.Radius.sheet, topEnd = DgTokens.Radius.sheet)
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -210,7 +282,8 @@ fun DgSheet(
                 .height(with(density) { heightPx.toDp() })
                 .shadow(8.dp, shape, clip = false)
                 .clip(shape)
-                .background(colors.bg),
+                .background(colors.bg)
+                .then(catchModifier),
         ) {
             Box(
                 modifier = Modifier
@@ -218,8 +291,9 @@ fun DgSheet(
                     .height(SHEET_HANDLE_AREA)
                     .semantics { contentDescription = "패널 높이 바꾸기" }
                     .clickable(role = androidx.compose.ui.semantics.Role.Button) {
-                        if (!dragging) {
+                        if (!dragging && !gesture.caught) {
                             val s = currentSet
+                            haptics.perform(DgHaptic.DetentChange)
                             animateToCaller(s.callerIndexOf(nextSnapIndex(s.snapIndexOf(index), s.snaps.size)))
                         }
                     }
@@ -242,6 +316,13 @@ fun DgSheet(
     }
 }
 
+/** Per-gesture bookkeeping of [DgSheet]; plain fields, never read by composition. */
+private class SheetGesture {
+    var raw = 0f
+    var caught = false
+    var dragged = false
+}
+
 /** Height of the handle strip (web `.grab`). */
 internal val SHEET_HANDLE_AREA = 28.dp
 
@@ -258,7 +339,7 @@ fun FlatIconButton(
         modifier = modifier
             .size(DgTokens.Size.touch)
             .clip(androidx.compose.foundation.shape.CircleShape)
-            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick),
+            .dgClickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         androidx.compose.material3.Icon(
@@ -314,7 +395,7 @@ fun ScreenFrame(
 @Composable
 fun SolidSheet(
     modifier: Modifier = Modifier,
-    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(topStart = DgTokens.Radius.panel, topEnd = DgTokens.Radius.panel),
+    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(topStart = DgTokens.Radius.sheet, topEnd = DgTokens.Radius.sheet),
     content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit,
 ) {
     Box(

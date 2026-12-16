@@ -96,7 +96,7 @@ struct SettingsView: View {
                                     .lineLimit(1)
                                 if f.kind == .stop, !f.alias.isEmpty, f.alias != f.name {
                                     Text(f.name)
-                                        .font(.system(size: 12))
+                                        .dgFont(.caption)
                                         .foregroundStyle(Tokens.muted)
                                         .lineLimit(1)
                                 }
@@ -165,10 +165,10 @@ struct SettingsView: View {
         Toggle(isOn: Binding(get: { layers.state[t.key] }, set: { layers.send(.setLayer(t.key, $0)) })) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(t.title)
-                    .font(.system(size: 15))
+                    .dgFont(.body)
                 if let n = t.note {
                     Text(n)
-                        .font(.system(size: 12))
+                        .dgFont(.caption)
                         .foregroundStyle(Tokens.muted)
                 }
             }

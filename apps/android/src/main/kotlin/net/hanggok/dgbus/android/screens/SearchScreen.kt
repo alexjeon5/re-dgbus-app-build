@@ -1,7 +1,9 @@
 package net.hanggok.dgbus.android
 
+import net.hanggok.dgbus.android.ui.DgHaptic
+import net.hanggok.dgbus.android.ui.rememberDgHaptics
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import net.hanggok.dgbus.android.ui.dgClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -98,6 +100,7 @@ fun SearchScreen(
     val dgbus = LocalDgbus.current
     val recents = remember(dgbus) { dgbus.recents() }
     val favorites = dgbus.favorites
+    val haptics = rememberDgHaptics()
     val state by store.state.collectAsStateWithLifecycle()
     val recentItems by recents.items.collectAsStateWithLifecycle()
     val favItems by favorites.items.collectAsStateWithLifecycle()
@@ -228,7 +231,7 @@ fun SearchScreen(
                         modifier = Modifier
                             .size(DgTokens.Size.touch)
                             .clip(CircleShape)
-                            .clickable(role = Role.Button) {
+                            .dgClickable(role = Role.Button) {
                                 text = ""
                                 auto = true
                                 store.query("")
@@ -262,7 +265,9 @@ fun SearchScreen(
                         favorite = favItems.any { it.routeNo == row.routeNo && it.kind == net.hanggok.dgbus.store.FavoriteKind.Route },
                         onClick = { openBranches(row.branches) },
                         onToggleFavorite = {
-                            favorites.toggleRoute(row.routeNo, row.primary.id, row.primary.routeTCd.orEmpty(), null)
+                            if (favorites.toggleRoute(row.routeNo, row.primary.id, row.primary.routeTCd.orEmpty(), null)) {
+                                haptics.perform(DgHaptic.FavoriteOn)
+                            }
                         },
                     )
                     is SearchRow.Branch -> BranchRow(row.label, onClick = { openBranches(listOf(row.hit)) })
@@ -302,7 +307,7 @@ private fun RouteGroupRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = 56.dp)
-                .clickable(role = Role.Button, onClick = onClick)
+                .dgClickable(role = Role.Button, onClick = onClick)
                 .padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -348,7 +353,7 @@ private fun BranchRow(label: String, onClick: () -> Unit) {
             modifier = Modifier
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = DgTokens.Size.touch)
-                .clickable(role = Role.Button, onClick = onClick)
+                .dgClickable(role = Role.Button, onClick = onClick)
                 .padding(start = 16.dp + 48.dp + 12.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -385,7 +390,7 @@ private fun RecentHeader(text: String, action: String, onAction: () -> Unit) {
             modifier = Modifier
                 .height(DgTokens.Size.touch)
                 .clip(RoundedCornerShape(DgTokens.Radius.control))
-                .clickable(role = Role.Button, onClick = onAction)
+                .dgClickable(role = Role.Button, onClick = onAction)
                 .padding(horizontal = 12.dp),
             contentAlignment = Alignment.Center,
         ) {
@@ -402,7 +407,7 @@ private fun RecentRow(item: RecentItem, onClick: () -> Unit, onRemove: () -> Uni
             modifier = Modifier
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = 52.dp)
-                .clickable(role = Role.Button, onClick = onClick)
+                .dgClickable(role = Role.Button, onClick = onClick)
                 .padding(start = 16.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -426,7 +431,7 @@ private fun RecentRow(item: RecentItem, onClick: () -> Unit, onRemove: () -> Uni
                 modifier = Modifier
                     .size(DgTokens.Size.touch)
                     .clip(CircleShape)
-                    .clickable(role = Role.Button, onClick = onRemove)
+                    .dgClickable(role = Role.Button, onClick = onRemove)
                     .semantics { contentDescription = "최근 검색에서 지우기" },
                 contentAlignment = Alignment.Center,
             ) {

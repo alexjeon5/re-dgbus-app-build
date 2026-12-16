@@ -27,6 +27,7 @@ targets:
       - path: DgbusApp
         excludes: [Info.plist, DgbusApp.entitlements]
       - path: DgbusShared
+      - path: ../design/generated/Tokens.swift
     # Real shared core: Shared.xcframework (static, built by apps/shared in CI) + DGBUS_SHARED.
     settings:
       base:

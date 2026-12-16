@@ -104,7 +104,7 @@ struct HomeFavoritesView: View {
 
             if home.state.budgetWarn {
                 Text("오늘 조회량 증가로 갱신 지연")
-                    .font(.system(size: 12))
+                    .dgFont(.caption)
                     .foregroundStyle(Tokens.muted)
                     .padding(.top, 10)
             }
@@ -137,7 +137,7 @@ struct HomeFavoritesView: View {
                     .frame(width: Tokens.touch, height: Tokens.touch)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.pressableSmall)
                 .accessibilityLabel("새로고침")
             }
 
@@ -145,13 +145,13 @@ struct HomeFavoritesView: View {
                 editing.toggle()
             } label: {
                 Text(editing ? "완료" : "편집")
-                    .font(.system(size: 13, weight: .semibold))
+                    .dgFont(.footnote, weight: .semibold)
                     .foregroundStyle(editing ? Tokens.accent : Tokens.fg)
                     .padding(.horizontal, 10)
                     .frame(minWidth: Tokens.touch, minHeight: Tokens.touch)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.pressableSmall)
             .accessibilityLabel(editing ? "즐겨찾기 편집 완료" : "즐겨찾기 편집")
         }
         .padding(.top, 6)
@@ -173,7 +173,7 @@ struct HomeFavoritesView: View {
             favorites.send(.setFavSort(mode))
         } label: {
             Text(title)
-                .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                .dgFont(.caption, weight: selected ? .semibold : .regular)
                 .foregroundStyle(selected ? Tokens.bg : Tokens.fg)
                 .padding(.horizontal, 10)
                 .frame(minWidth: Tokens.touch, minHeight: Tokens.touch)
@@ -187,7 +187,7 @@ struct HomeFavoritesView: View {
                 )
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pressableSmall)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
@@ -196,7 +196,7 @@ struct HomeFavoritesView: View {
     private var favoriteRoutesSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("즐겨찾는 노선")
-                .font(.system(size: 13, weight: .semibold))
+                .dgFont(.footnote, weight: .semibold)
                 .foregroundStyle(Tokens.muted)
                 .padding(.top, 14)
 
@@ -239,7 +239,7 @@ struct HomeFavoritesView: View {
                 .frame(minWidth: Tokens.touch, minHeight: Tokens.touch)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pressableSmall)
         .accessibilityLabel("\(routeNo)번 노선")
     }
 
@@ -252,7 +252,7 @@ struct HomeFavoritesView: View {
                     .background(Tokens.bg2, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.pressableSmall)
             .disabled(isFirst)
             .opacity(isFirst ? 0.4 : 1)
             .accessibilityLabel("위로 이동")
@@ -264,7 +264,7 @@ struct HomeFavoritesView: View {
                     .background(Tokens.bg2, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.pressableSmall)
             .disabled(isLast)
             .opacity(isLast ? 0.4 : 1)
             .accessibilityLabel("아래로 이동")
@@ -274,14 +274,14 @@ struct HomeFavoritesView: View {
     private func deleteButton(label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text("삭제")
-                .font(.system(size: 13, weight: .medium))
+                .dgFont(.footnote, weight: .medium)
                 .foregroundStyle(Tokens.err)
                 .padding(.horizontal, 12)
                 .frame(minWidth: Tokens.touch, minHeight: Tokens.touch)
                 .background(Tokens.bg2, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pressableSmall)
         .accessibilityLabel(label)
     }
 
@@ -341,12 +341,12 @@ private struct HomeStopCardView: View {
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(card.title)
-                            .font(.system(size: 15, weight: .bold))
+                            .dgFont(.body, weight: .bold)
                             .foregroundStyle(Tokens.fg)
                             .lineLimit(1)
                         if !card.subtitle.isEmpty {
                             Text(card.subtitle)
-                                .font(.system(size: 12))
+                                .dgFont(.caption)
                                 .foregroundStyle(Tokens.muted)
                                 .lineLimit(1)
                         }
@@ -361,7 +361,7 @@ private struct HomeStopCardView: View {
                 .background(Tokens.bg2, in: RoundedRectangle(cornerRadius: Tokens.radiusControl, style: .continuous))
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.pressableRow)
             .padding(.top, 10)
             .accessibilityLabel("\(card.title) 정류장")
 
@@ -373,18 +373,18 @@ private struct HomeStopCardView: View {
                 } label: {
                     ArrivalRow(arrival: formatted, first: idx == 0 && !arrival.preDeparture && !arrival.ended)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.pressableRow)
             }
 
             if let errorText = card.error, !errorText.isEmpty {
                 Button(action: onRefresh) {
                     Text(errorText)
-                        .font(.system(size: 13))
+                        .dgFont(.footnote)
                         .foregroundStyle(Tokens.muted)
                         .frame(maxWidth: .infinity, minHeight: Tokens.touch, alignment: .leading)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.pressableRow)
                 .accessibilityLabel("\(errorText), 탭하여 새로고침")
             } else if card.loading && card.arrivals.isEmpty {
                 StateLine(text: "불러오는 중…", loading: true)
@@ -403,7 +403,7 @@ private struct HomeStopCardView: View {
             RowDivider()
 
             TextField("별명 (12자까지)", text: $aliasText)
-                .font(.system(size: 15))
+                .dgFont(.body)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .padding(.horizontal, 10)
@@ -447,7 +447,7 @@ private struct HomeStopCardView: View {
                             .background(Tokens.bg2, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.pressableSmall)
                     .disabled(isFirst)
                     .opacity(isFirst ? 0.4 : 1)
                     .accessibilityLabel("위로 이동")
@@ -459,7 +459,7 @@ private struct HomeStopCardView: View {
                             .background(Tokens.bg2, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.pressableSmall)
                     .disabled(isLast)
                     .opacity(isLast ? 0.4 : 1)
                     .accessibilityLabel("아래로 이동")
@@ -467,14 +467,14 @@ private struct HomeStopCardView: View {
 
                 Button(action: onDelete) {
                     Text("삭제")
-                        .font(.system(size: 13, weight: .medium))
+                        .dgFont(.footnote, weight: .medium)
                         .foregroundStyle(Tokens.err)
                         .padding(.horizontal, 12)
                         .frame(minWidth: Tokens.touch, minHeight: Tokens.touch)
                         .background(Tokens.bg2, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.pressableSmall)
                 .accessibilityLabel("\(card.title) 즐겨찾기 삭제")
             }
         }
@@ -508,14 +508,14 @@ private struct HomeStopCardView: View {
                     }
                 }
                 Text(routeNo)
-                    .font(.system(size: 13, weight: .medium))
+                    .dgFont(.footnote, weight: .medium)
                     .foregroundStyle(Tokens.fg)
             }
             .padding(.horizontal, 8)
             .frame(minHeight: Tokens.touch)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pressableSmall)
         .accessibilityLabel("\(routeNo)번 노선 표시")
         .accessibilityAddTraits(checked ? .isSelected : [])
     }

@@ -1,10 +1,12 @@
 package net.hanggok.dgbus.android
 
+import net.hanggok.dgbus.android.ui.DgHaptic
+import net.hanggok.dgbus.android.ui.rememberDgHaptics
 import android.content.Intent
 import android.net.Uri
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import net.hanggok.dgbus.android.ui.dgClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,6 +49,8 @@ fun LoginScreen(
     val colors = Dg.colors
     val context = LocalContext.current
     val failed by loginFailed.collectAsState()
+    val haptics = rememberDgHaptics()
+    LaunchedEffect(failed) { if (failed) haptics.perform(DgHaptic.Error) }
 
     LaunchedEffect(state) {
         if (state is AuthState.Authenticated || state is AuthState.NotRequired) {
@@ -129,7 +133,7 @@ fun LoginScreen(
                         .height(48.dp)
                         .clip(buttonShape)
                         .background(colors.accent)
-                        .clickable(role = Role.Button) {
+                        .dgClickable(role = Role.Button) {
                             loginFailed.value = false
                             val uri = Uri.parse(auth.loginUrl())
                             val customTabs = CustomTabsIntent.Builder()

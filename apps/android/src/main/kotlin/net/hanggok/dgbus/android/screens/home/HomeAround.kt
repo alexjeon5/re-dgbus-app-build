@@ -1,7 +1,7 @@
 package net.hanggok.dgbus.android
 
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import net.hanggok.dgbus.android.ui.dgClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -58,7 +58,7 @@ internal fun HomeAroundRow(
             .fillMaxWidth()
             .defaultMinSize(minHeight = 56.dp)
             .alpha(if (row.trend == Trend.Away) 0.55f else 1f)
-            .then(if (openable) Modifier.clickable(role = Role.Button) { onOpen(v) } else Modifier)
+            .then(if (openable) Modifier.dgClickable(role = Role.Button) { onOpen(v) } else Modifier)
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -164,7 +164,7 @@ private fun HomeAroundCard(row: AroundRowUi, selected: Boolean, onOpen: (Vehicle
             .clip(shape)
             .border(if (selected) 2.dp else 1.dp, if (selected) colors.fg else colors.line, shape)
             .alpha(if (row.trend == Trend.Away && !selected) 0.55f else 1f)
-            .then(if (v.routeId != null) Modifier.clickable(role = Role.Button) { onOpen(v) } else Modifier)
+            .then(if (v.routeId != null) Modifier.dgClickable(role = Role.Button) { onOpen(v) } else Modifier)
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {

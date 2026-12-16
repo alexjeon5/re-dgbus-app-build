@@ -78,6 +78,9 @@ private struct SearchContent: View {
         .foregroundStyle(Tokens.fg)
         .presentationDetents([.large])
         .onAppear { focused = true }
+        .sensoryFeedback(.error, trigger: store.state.error) { old, new in
+            (old ?? "").isEmpty && !(new ?? "").isEmpty
+        }
         .onDisappear { debounceTask?.cancel() }
         .onChange(of: text) { _, newValue in
             if newValue.count > 20 {
@@ -122,7 +125,7 @@ private struct SearchContent: View {
                             .frame(width: Tokens.touch, height: Tokens.touch)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.pressableSmall)
                     .accessibilityLabel("지우기")
                 }
             }
@@ -135,13 +138,13 @@ private struct SearchContent: View {
                 router.showSearch = false
             } label: {
                 Text("닫기")
-                    .font(.system(size: 15, weight: .medium))
+                    .dgFont(.body, weight: .medium)
                     .foregroundStyle(Tokens.fg)
                     .padding(.horizontal, 6)
                     .frame(minHeight: Tokens.touch)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.pressable)
             .accessibilityLabel("검색 닫기")
         }
         .padding(.horizontal, 14)
@@ -184,7 +187,7 @@ private struct SearchContent: View {
 
     private func sectionHeader(_ title: String) -> some View {
         Text(title)
-            .font(.system(size: 13, weight: .semibold))
+            .dgFont(.footnote, weight: .semibold)
             .foregroundStyle(Tokens.muted)
             .padding(.top, 14)
             .padding(.bottom, 4)
@@ -218,12 +221,12 @@ private struct SearchContent: View {
                 RouteSign(no: hit.routeNo, region: hit.region, express: hit.express)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
-                        .font(.system(size: 15, weight: .medium))
+                        .dgFont(.body, weight: .medium)
                         .foregroundStyle(Tokens.fg)
                         .lineLimit(1)
                     if !subtitle.isEmpty {
                         Text(subtitle)
-                            .font(.system(size: 12))
+                            .dgFont(.caption)
                             .foregroundStyle(Tokens.muted)
                             .lineLimit(1)
                     }
@@ -236,7 +239,7 @@ private struct SearchContent: View {
             .frame(minHeight: 52)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pressableRow)
         .accessibilityLabel([hit.routeNo + "번", title, subtitle].filter { !$0.isEmpty }.joined(separator: ", "))
     }
 
@@ -248,12 +251,12 @@ private struct SearchContent: View {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(label)
-                        .font(.system(size: 14, weight: .medium))
+                        .dgFont(.subhead, weight: .medium)
                         .foregroundStyle(Tokens.fg)
                         .lineLimit(1)
                     if !branch.typeLabel.isEmpty {
                         Text(branch.typeLabel)
-                            .font(.system(size: 12))
+                            .dgFont(.caption)
                             .foregroundStyle(Tokens.muted)
                             .lineLimit(1)
                     }
@@ -267,7 +270,7 @@ private struct SearchContent: View {
             .frame(minHeight: Tokens.touch)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pressableRow)
         .accessibilityLabel("\(branch.routeNo)번 \(label)")
     }
 
@@ -283,12 +286,12 @@ private struct SearchContent: View {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(stop.name)
-                        .font(.system(size: 15, weight: .medium))
+                        .dgFont(.body, weight: .medium)
                         .foregroundStyle(Tokens.fg)
                         .lineLimit(1)
                     if !subtitle.isEmpty {
                         Text(subtitle)
-                            .font(.system(size: 12))
+                            .dgFont(.caption)
                             .foregroundStyle(Tokens.muted)
                             .lineLimit(1)
                     }
@@ -296,7 +299,7 @@ private struct SearchContent: View {
                 Spacer(minLength: 8)
                 if !trailingDist.isEmpty {
                     Text(trailingDist)
-                        .font(.system(size: 13).monospacedDigit())
+                        .dgFont(.footnote).monospacedDigit()
                         .foregroundStyle(Tokens.muted)
                 }
                 DgIconView(icon: .chevronRight, size: 16)
@@ -306,7 +309,7 @@ private struct SearchContent: View {
             .frame(minHeight: 52)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pressableRow)
         .accessibilityLabel([stop.name, subtitle, trailingDist].filter { !$0.isEmpty }.joined(separator: ", "))
     }
 

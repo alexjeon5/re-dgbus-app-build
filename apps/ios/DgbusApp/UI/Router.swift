@@ -25,6 +25,8 @@ final class Router: ObservableObject {
     /// A stop the open route screen should scroll to, highlight and centre once its list is loaded.
     @Published var routeFocus: RouteStopFocus?
     @Published var notice: String?
+    /// Bumped for every user-visible error toast (drives the `.error` haptic).
+    @Published private(set) var errorTick = 0
     private var noticeTask: Task<Void, Never>?
 
     /// Centre the map; `zoom` is a minimum (zoom in only), `keepZoom` leaves the zoom alone.
@@ -39,7 +41,8 @@ final class Router: ObservableObject {
     }
 
     /// One short message (web toast, 3.8 s).
-    func toast(_ text: String) {
+    func toast(_ text: String, error: Bool = false) {
+        if error { errorTick += 1 }
         notice = text
         noticeTask?.cancel()
         noticeTask = Task { [weak self] in

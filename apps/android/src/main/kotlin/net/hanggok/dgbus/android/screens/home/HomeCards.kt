@@ -2,7 +2,7 @@ package net.hanggok.dgbus.android
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import net.hanggok.dgbus.android.ui.dgClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -102,7 +102,7 @@ internal fun HomeTextAction(
             .defaultMinSize(minHeight = DgTokens.Size.touch, minWidth = DgTokens.Size.touch)
             .clip(shape)
             .then(if (selected == true) Modifier.background(colors.accentSoft) else Modifier)
-            .clickable(role = Role.Button, onClick = onClick)
+            .dgClickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -130,7 +130,7 @@ internal fun HomeIconAction(
         modifier = modifier
             .size(DgTokens.Size.touch)
             .clip(RoundedCornerShape(DgTokens.Radius.pill))
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .dgClickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .alpha(if (enabled) 1f else 0.3f),
         contentAlignment = Alignment.Center,
     ) {
@@ -154,7 +154,7 @@ internal fun HomeStopCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = DgTokens.Size.touch)
-                .clickable(role = Role.Button, onClick = onOpenStop)
+                .dgClickable(role = Role.Button, onClick = onOpenStop)
                 .padding(horizontal = 16.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(1.dp),
         ) {
@@ -191,7 +191,7 @@ internal fun HomeStopCard(
                 lineHeight = 18.sp,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .then(if (homeCardRetryable(card)) Modifier.clickable(onClick = onRetry) else Modifier)
+                    .then(if (homeCardRetryable(card)) Modifier.dgClickable(onClick = onRetry) else Modifier)
                     .defaultMinSize(minHeight = DgTokens.Size.touch)
                     .padding(horizontal = 16.dp, vertical = 12.dp),
             )

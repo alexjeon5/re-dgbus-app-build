@@ -24,7 +24,7 @@ struct StopListHeader: View {
                 .opacity(showNextBus ? 1 : 0)
                 .accessibilityHidden(!showNextBus)
         }
-        .font(.system(size: 12, weight: .semibold))
+        .dgFont(.caption, weight: .semibold)
         .foregroundStyle(Tokens.muted)
         .padding(.horizontal, 16)
         .padding(.top, 12)
@@ -186,7 +186,7 @@ struct StopArrivalRowView: View {
             .opacity(isDimmed ? 0.6 : 1)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pressableRow)
         .accessibilityLabel(accessibilitySummary)
     }
 
@@ -201,7 +201,7 @@ struct StopArrivalRowView: View {
     private var lineOne: some View {
         HStack(spacing: 4) {
             Text(row.label)
-                .font(.system(size: 15, weight: .semibold))
+                .dgFont(.body, weight: .semibold)
                 .foregroundStyle(isDimmed ? Tokens.muted : Tokens.fg)
                 .lineLimit(1)
             if hasChildren {
@@ -281,13 +281,13 @@ struct StopTimeCellView: View {
     private var mainValue: some View {
         if ended || cell.text == "운행 종료" || cell.text == "운행 안 함" || cell.text == "운행종료" {
             Text(cell.text.isEmpty ? "—" : cell.text)
-                .font(.system(size: 13, weight: .semibold))
+                .dgFont(.footnote, weight: .semibold)
                 .foregroundStyle(Tokens.muted)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
         } else if cell.text.isEmpty || cell.text == "—" {
             Text("—")
-                .font(.system(size: 15, weight: .medium))
+                .dgFont(.body, weight: .medium)
                 .foregroundStyle(Tokens.muted)
                 .lineLimit(1)
         } else if cell.preDeparture {
@@ -338,11 +338,11 @@ struct StopTimeCellView: View {
     private func departureStack(top: String, bottom: String) -> some View {
         VStack(alignment: .trailing, spacing: 0) {
             Text(top)
-                .font(.system(size: 13, weight: .semibold).monospacedDigit())
+                .dgFont(.footnote, weight: .semibold).monospacedDigit()
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
             Text(bottom)
-                .font(.system(size: 12, weight: .medium))
+                .dgFont(.caption, weight: .medium).monospacedDigit()
                 .lineLimit(1)
         }
         .foregroundStyle(Tokens.muted)

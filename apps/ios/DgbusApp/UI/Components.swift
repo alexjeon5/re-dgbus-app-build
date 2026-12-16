@@ -41,10 +41,10 @@ struct ArrivalRow: View {
         HStack(spacing: 10) {
             RouteSign(no: arrival.routeNo, region: arrival.region, express: arrival.express)
             VStack(alignment: .leading, spacing: 1) {
-                Text(arrival.destination).font(.system(size: 15, weight: .medium)).lineLimit(1)
+                Text(arrival.destination).dgFont(.body, weight: .medium).lineLimit(1)
                 let caption = [arrival.stopsLeftText, arrival.lowFloor ? "저상" : ""].filter { !$0.isEmpty }
                 if !caption.isEmpty {
-                    Text(caption.joined(separator: " · ")).font(.system(size: 12)).foregroundStyle(Tokens.muted).lineLimit(1)
+                    Text(caption.joined(separator: " · ")).dgFont(.caption).foregroundStyle(Tokens.muted).lineLimit(1)
                 }
             }
             Spacer(minLength: 8)
@@ -79,7 +79,7 @@ struct IconButton: View {
                 .frame(width: Tokens.touch, height: Tokens.touch)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pressableSmall)
         .accessibilityLabel(label)
     }
 }
@@ -102,7 +102,7 @@ struct MapControlButton: View {
             .glassCircle()
             .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pressableSmall)
         .accessibilityLabel(label)
     }
 }
@@ -127,7 +127,7 @@ struct SegmentBar<ID: Hashable>: View {
                         Text(item.title).lineLimit(1)
                         if let c = item.count { Text(c).foregroundStyle(Tokens.muted).lineLimit(1) }
                     }
-                    .font(.system(size: 13, weight: .semibold))
+                    .dgFont(.footnote, weight: .semibold)
                     .foregroundStyle(on ? Tokens.fg : Tokens.muted)
                     .frame(maxWidth: .infinity, minHeight: 38)
                     .background {
@@ -137,7 +137,7 @@ struct SegmentBar<ID: Hashable>: View {
                     }
                     .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.pressableSmall)
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
@@ -151,7 +151,7 @@ struct NoticePill: View {
     let text: String
     var body: some View {
         Text(text)
-            .font(.system(size: 13, weight: .semibold))
+            .dgFont(.footnote, weight: .semibold)
             .foregroundStyle(Tokens.fg)
             .multilineTextAlignment(.center)
             .lineLimit(2)
@@ -245,7 +245,7 @@ struct NoticeBar: View {
                                 }
                                 .contentShape(RoundedRectangle(cornerRadius: Tokens.radiusControl, style: .continuous))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.pressable)
                     }
                 }
                 .padding(.top, 6)
@@ -274,7 +274,7 @@ struct ConnectionBanner: View {
     var body: some View {
         if let text {
             Text(text)
-                .font(.system(size: 13, weight: .semibold))
+                .dgFont(.footnote, weight: .semibold)
                 .foregroundStyle(Tokens.warn)
                 .lineLimit(2)
                 .padding(.horizontal, 12).padding(.vertical, 6).frame(minHeight: Tokens.chip)
@@ -299,7 +299,7 @@ struct StateLine: View {
     var body: some View {
         HStack(spacing: 8) {
             if loading { ProgressView().controlSize(.small) }
-            Text(text).font(.system(size: 13)).foregroundStyle(Tokens.muted)
+            Text(text).dgFont(.footnote).foregroundStyle(Tokens.muted)
         }
         .frame(maxWidth: .infinity, minHeight: Tokens.touch)
         .padding(.vertical, 8)

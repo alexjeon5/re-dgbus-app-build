@@ -1,5 +1,7 @@
 package net.hanggok.dgbus.android
 
+import net.hanggok.dgbus.android.ui.DgHaptic
+import net.hanggok.dgbus.android.ui.rememberDgHaptics
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -69,6 +71,9 @@ fun StopScreen(
     val state by store.state.collectAsStateWithLifecycle()
     val favItems by favorites.items.collectAsStateWithLifecycle()
     val settings = LocalDgbus.current.settings
+    val haptics = rememberDgHaptics()
+    val hasError = state.arrivalError != null
+    LaunchedEffect(hasError) { if (hasError) haptics.perform(DgHaptic.Error) }
     val layers by settings.layers.collectAsStateWithLifecycle()
 
     val title = state.name?.takeIf { it.isNotBlank() } ?: state.bsId
@@ -123,7 +128,9 @@ fun StopScreen(
                 onBack = onBack,
                 onRefresh = store::refresh,
                 onToggleFavorite = {
-                    if (state.bsId.isNotBlank()) favorites.toggleStop(state.bsId, title, state.lat, state.lng)
+                    if (state.bsId.isNotBlank() && favorites.toggleStop(state.bsId, title, state.lat, state.lng)) {
+                        haptics.perform(DgHaptic.FavoriteOn)
+                    }
                 },
                 onOpposite = openOpposite,
             )

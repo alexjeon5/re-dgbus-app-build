@@ -83,7 +83,7 @@ struct HomePanel: View {
             .background(Tokens.bg2, in: Capsule())
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pressable)
         .accessibilityLabel("노선 또는 정류장 검색")
     }
 }

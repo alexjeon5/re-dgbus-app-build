@@ -2,7 +2,7 @@ package net.hanggok.dgbus.android
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import net.hanggok.dgbus.android.ui.dgClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -194,7 +194,7 @@ private fun FoldRow(text: String, open: Boolean, onClick: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 52.dp)
-            .clickable(role = Role.Button, onClick = onClick)
+            .dgClickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -221,7 +221,7 @@ private fun LogoutRow(enabled: Boolean, onClick: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 52.dp)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .dgClickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -256,7 +256,7 @@ private fun ThemeSegmentedControl(
                     .background(if (isSelected) colors.fg else colors.bg2)
                     .border(width = 1.dp, color = if (isSelected) colors.fg else colors.line, shape = shape)
                     .semantics { this.selected = isSelected }
-                    .clickable(role = Role.RadioButton) { onSelect(pref) },
+                    .dgClickable(role = Role.RadioButton) { onSelect(pref) },
                 contentAlignment = Alignment.Center,
             ) {
                 Text(

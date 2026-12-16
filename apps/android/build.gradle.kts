@@ -26,7 +26,7 @@ android {
     }
     kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
     sourceSets {
-        // Hand copy of apps/design/generated/Tokens.kt lives in src/main until the generator output exists.
+        // Design tokens: apps/design/generated/Tokens.kt is compiled into :shared (DgbusTokens); ui/Tokens.kt adapts it.
         getByName("main").java.srcDir("src/main/kotlin")
     }
     testOptions { unitTests.isReturnDefaultValues = true }

@@ -28,6 +28,7 @@ private struct RouteContent: View {
     @ObservedObject var rideStore: Store<RideUiState>
 
     @State private var observingLocation = false
+    @State private var alarmSetTick = 0
     @State private var localDir: String?
     @State private var fitted = false
     @State private var requestedNotifAuth = false
@@ -143,7 +144,10 @@ private struct RouteContent: View {
                     onUnfollow: { store.send(.followVehicle(nil)) },
                     onStartRide: startRideTapped,
                     onRidePick: { rideStore.send(.ridePick($0)) },
-                    onRideConfirm: { rideStore.send(.rideConfirm) },
+                    onRideConfirm: {
+                        rideStore.send(.rideConfirm)
+                        if layers.state[.rideAlert] { alarmSetTick += 1 }
+                    },
                     onRideChangeTarget: { rideStore.send(.rideChangeTarget) },
                     onRideEnd: { rideStore.send(.rideEnd(message: $0)) }
                 )
@@ -229,6 +233,11 @@ private struct RouteContent: View {
                 RideAlertFeedback.fire(targetName: rideStore.state.targetName)
             }
         }
+        // 하차 알림을 건 순간: success. 알림이 울리는 순간(앱이 앞에 있을 때)은 경고 진동을 그대로 둔다 — 그게 알림 자체라서
+        .sensoryFeedback(.success, trigger: alarmSetTick)
+        .sensoryFeedback(.warning, trigger: rideStore.state.vibrate) { old, new in !old && new }
+        .sensoryFeedback(.impact(weight: .light), trigger: isFavorite) { old, new in !old && new }
+        .sensoryFeedback(.error, trigger: store.state.mode == .error) { old, new in !old && new }
         .onChange(of: location.fix) { _, fix in
             guard let fix else { return }
             store.send(.meMoved(lat: fix.lat, lng: fix.lng, accuracy: fix.accuracy))
@@ -302,7 +311,7 @@ private struct RouteContent: View {
             VStack(alignment: .leading, spacing: 2) {
                 if !headerSubtitle.isEmpty {
                     Text(headerSubtitle)
-                        .font(.system(size: 14, weight: .semibold))
+                        .dgFont(.subhead, weight: .semibold)
                         .foregroundStyle(Tokens.fg)
                         .lineLimit(1)
                 }
@@ -343,14 +352,14 @@ private struct RouteContent: View {
     private var messageBanner: some View {
         if let err = store.state.infoError, !err.isEmpty {
             Text(err)
-                .font(.system(size: 12))
+                .dgFont(.caption)
                 .foregroundStyle(Tokens.err)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 14)
                 .padding(.top, 4)
         } else if !store.state.message.isEmpty {
             Text(store.state.message)
-                .font(.system(size: 12))
+                .dgFont(.caption)
                 .foregroundStyle(store.state.mode == .error ? Tokens.err : Tokens.muted)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 14)
@@ -382,7 +391,7 @@ private struct RouteContent: View {
                         store.send(.setBranch(isAll ? nil : b.id))
                     } label: {
                         Text(b.label)
-                            .font(.system(size: 13, weight: .semibold))
+                            .dgFont(.footnote, weight: .semibold)
                             .foregroundStyle(on ? Tokens.onAccent : Tokens.fg)
                             .padding(.horizontal, 12)
                             .frame(minHeight: Tokens.chip)
@@ -390,7 +399,7 @@ private struct RouteContent: View {
                             .frame(minHeight: Tokens.touch)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.pressableSmall)
                     .accessibilityAddTraits(on ? .isSelected : [])
                 }
             }
@@ -402,7 +411,7 @@ private struct RouteContent: View {
     private var serviceOrClosedLine: some View {
         if !store.state.closedLine.isEmpty {
             Text(store.state.closedLine)
-                .font(.system(size: 12))
+                .dgFont(.caption)
                 .foregroundStyle(Tokens.warn)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 14)
@@ -414,7 +423,7 @@ private struct RouteContent: View {
             VStack(alignment: .leading, spacing: 2) {
                 if rows.isEmpty {
                     Text(store.state.serviceLine)
-                        .font(.system(size: 12))
+                        .dgFont(.caption)
                         .foregroundStyle(Tokens.muted)
                 } else {
                     Button {
@@ -422,7 +431,7 @@ private struct RouteContent: View {
                     } label: {
                         HStack(spacing: 4) {
                             Text(store.state.serviceLine)
-                                .font(.system(size: 12))
+                                .dgFont(.caption)
                             DgIconView(icon: .chevronRight, size: 12)
                                 .rotationEffect(.degrees(open ? -90 : 90))
                         }
@@ -430,12 +439,12 @@ private struct RouteContent: View {
                         .frame(minHeight: Tokens.touch, alignment: .leading)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.pressable)
                     .accessibilityAddTraits(open ? .isSelected : [])
                     if open {
                         ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                             Text(row)
-                                .font(.system(size: 12))
+                                .dgFont(.caption)
                                 .foregroundStyle(Tokens.muted)
                         }
                     }
@@ -511,7 +520,7 @@ private struct RouteContent: View {
 
         if !store.state.repNote.isEmpty {
             Text(store.state.repNote)
-                .font(.system(size: 12))
+                .dgFont(.caption)
                 .foregroundStyle(Tokens.muted)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 6)

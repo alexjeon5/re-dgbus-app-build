@@ -9,8 +9,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import net.hanggok.dgbus.design.DgbusTokens
 
-// TODO: Replace this hand-copied token table with apps/design/generated/Tokens.kt once the token generator lands.
 @Immutable
 data class DgColors(
     val bg: Color,
@@ -31,83 +31,65 @@ data class DgColors(
     val passed: Color,
 )
 
-object DgTokens {
-    val light = DgColors(
-        bg = Color(0xFFFFFFFF),
-        bg2 = Color(0xFFF3F3F1),
-        fg = Color(0xFF1D1E20),
-        muted = Color(0xFF6B6E73),
-        line = Color(0xFFE6E6E3),
-        sign = Color(0xFF34373C),
-        signFg = Color(0xFFFFFFFF),
-        gs = Color(0xFF7DBC2F),
-        yc = Color(0xFFE9A23B),
-        exp = Color(0xFFC8323A),
-        accent = Color(0xFF2D64C8),
-        accentSoft = Color(0xFF2D64C8).copy(alpha = 0.11f),
-        onAccent = Color(0xFFFFFFFF),
-        warn = Color(0xFF9A6700),
-        err = Color(0xFFC8323A),
-        passed = Color(0xFFC3C5C9),
-    )
+private fun DgbusTokens.Palette.toColors() = DgColors(
+    bg = Color(bg), bg2 = Color(bg2), fg = Color(fg), muted = Color(muted), line = Color(line),
+    sign = Color(sign), signFg = Color(signFg), gs = Color(gs), yc = Color(yc), exp = Color(exp),
+    accent = Color(accent), accentSoft = Color(accentSoft), onAccent = Color(onAccent),
+    warn = Color(warn), err = Color(err), passed = Color(passed),
+)
 
-    val dark = DgColors(
-        bg = Color(0xFF1C1D20),
-        bg2 = Color(0xFF26272B),
-        fg = Color(0xFFECECEC),
-        muted = Color(0xFF9A9CA1),
-        line = Color(0xFF2E2F34),
-        sign = Color(0xFF4A4E55),
-        signFg = Color(0xFFFFFFFF),
-        gs = Color(0xFF7DBC2F),
-        yc = Color(0xFFE9A23B),
-        exp = Color(0xFFE2575C),
-        accent = Color(0xFF7AA7F0),
-        accentSoft = Color(0xFF7AA7F0).copy(alpha = 0.16f),
-        onAccent = Color(0xFF0D1626),
-        warn = Color(0xFFD4A72C),
-        err = Color(0xFFE2575C),
-        passed = Color(0xFF4A4C52),
-    )
+/** Thin adapter over the generated [DgbusTokens] (apps/design/generated, compiled in :shared). */
+object DgTokens {
+    val light = DgbusTokens.light.toColors()
+    val dark = DgbusTokens.dark.toColors()
 
     object Radius {
-        val sign = 6.dp
-        val control = 10.dp
-        val block = 12.dp
-        val panel = 16.dp
-        val pill = 999.dp
+        val sign = DgbusTokens.Radius.sign.dp
+        val control = DgbusTokens.Radius.control.dp
+        val block = DgbusTokens.Radius.block.dp
+        val panel = DgbusTokens.Radius.panel.dp
+        val sheet = DgbusTokens.Radius.sheet.dp
+        val pill = DgbusTokens.Radius.pill.dp
     }
 
     object Size {
-        val touch = 44.dp
-        val iconBtn = 40.dp
-        val chip = 32.dp
-        val signMinWidth = 48.dp
-        val sheetHandleWidth = 40.dp
-        val sheetHandleHeight = 4.dp
+        val touch = DgbusTokens.Size.touch.dp
+        val iconBtn = DgbusTokens.Size.iconBtn.dp
+        val chip = DgbusTokens.Size.chip.dp
+        val signMinWidth = DgbusTokens.Size.signMinWidth.dp
+        val sheetHandleWidth = DgbusTokens.Size.sheetHandle[0].dp
+        val sheetHandleHeight = DgbusTokens.Size.sheetHandle[1].dp
     }
 
     object Shadow {
-        val lightColor = Color(0x24000000)
-        val darkColor = Color(0x80000000)
-        val offsetY = 6.dp
-        val blur = 24.dp
+        val lightColor = Color(DgbusTokens.Shadow.light.color)
+        val darkColor = Color(DgbusTokens.Shadow.dark.color)
+        val offsetY = DgbusTokens.Shadow.light.y.dp
+        val blur = DgbusTokens.Shadow.light.blur.dp
         val elevation = 10.dp
     }
 
     object Type {
-        val bodySize = 15.sp
-        val bodyLineHeight = (15f * 1.45f).sp
-        val smallSize = 13.sp
-        val chipSize = 12.sp
-        val signSize = 13.sp
-        val signWeight = FontWeight.Bold
-        val strongWeight = FontWeight.SemiBold
+        val bodySize = DgbusTokens.Typography.Body.size.sp
+        val bodyLineHeight = (DgbusTokens.Typography.Body.size * DgbusTokens.Typography.Body.lineHeight).sp
+        val smallSize = DgbusTokens.Typography.small.sp
+        val chipSize = DgbusTokens.Typography.chip.sp
+        val signSize = DgbusTokens.Typography.Sign.size.sp
+        val signWeight = FontWeight(DgbusTokens.Typography.Sign.weight)
+        val strongWeight = FontWeight(DgbusTokens.Typography.strong)
     }
 
     object Layout {
-        val phoneMax = 600.dp
-        val twoPaneMinWidth = 1000.dp
+        val phoneMax = DgbusTokens.Layout.phoneMax.dp
+        val twoPaneMinWidth = DgbusTokens.Layout.twoPaneMinWidth.dp
+    }
+
+    /** Glass material (tokens.material.glass). */
+    object Glass {
+        val lightBg = Color(DgbusTokens.Material.Glass.lightBg)
+        val darkBg = Color(DgbusTokens.Material.Glass.darkBg)
+        val edgeLight = Color(DgbusTokens.Material.Glass.edgeLight)
+        val edgeDark = Color(DgbusTokens.Material.Glass.edgeDark)
     }
 }
 

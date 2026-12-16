@@ -3,7 +3,6 @@ package net.hanggok.dgbus.android.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -213,7 +212,7 @@ private fun NoticeButton(label: String, primary: Boolean, modifier: Modifier, on
                 if (primary) Modifier.background(colors.accent)
                 else Modifier.border(BorderStroke(1.dp, colors.line), shape),
             )
-            .clickable(role = Role.Button, onClick = onClick)
+            .dgClickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 8.dp),
         contentAlignment = Alignment.Center,
     ) {

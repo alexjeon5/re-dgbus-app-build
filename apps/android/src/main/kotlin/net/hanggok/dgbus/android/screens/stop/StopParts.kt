@@ -2,7 +2,7 @@ package net.hanggok.dgbus.android.screens.stop
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import net.hanggok.dgbus.android.ui.dgClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -78,7 +78,7 @@ internal fun StopHeader(
                     modifier = Modifier
                         .height(DgTokens.Size.touch)
                         .clip(RoundedCornerShape(DgTokens.Radius.control))
-                        .clickable(role = Role.Button, onClick = onBack)
+                        .dgClickable(role = Role.Button, onClick = onBack)
                         .semantics { contentDescription = if (crumb != null) "$crumb 화면으로 돌아가기" else "뒤로" }
                         .padding(start = 6.dp, end = if (crumb != null) 12.dp else 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -144,7 +144,7 @@ internal fun StopHeader(
                             .height(DgTokens.Size.chip)
                             .clip(RoundedCornerShape(DgTokens.Radius.pill))
                             .background(colors.bg2)
-                            .clickable(role = Role.Button, onClick = onOpposite)
+                            .dgClickable(role = Role.Button, onClick = onOpposite)
                             .padding(horizontal = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -170,7 +170,7 @@ private fun RefreshButton(refreshing: Boolean, onClick: () -> Unit) {
         modifier = Modifier
             .size(DgTokens.Size.touch)
             .clip(CircleShape)
-            .clickable(enabled = !refreshing, role = Role.Button, onClick = onClick)
+            .dgClickable(enabled = !refreshing, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = "도착 정보 새로고침" },
         contentAlignment = Alignment.Center,
     ) {
@@ -201,7 +201,7 @@ internal fun CurrentRouteBlock(
             .padding(horizontal = 12.dp, vertical = 4.dp)
             .clip(RoundedCornerShape(DgTokens.Radius.block))
             .background(colors.bg2)
-            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+            .then(if (onClick != null) Modifier.dgClickable(role = Role.Button, onClick = onClick) else Modifier)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -335,7 +335,7 @@ internal fun ArrivalRowView(
             modifier = Modifier
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = 64.dp)
-                .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+                .then(if (onClick != null) Modifier.dgClickable(role = Role.Button, onClick = onClick) else Modifier)
                 .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -345,7 +345,7 @@ internal fun ArrivalRowView(
                     .width(SIGN_COL)
                     .then(
                         if (sign != null && onSignClick != null) {
-                            Modifier.clickable(role = Role.Button, onClick = onSignClick)
+                            Modifier.dgClickable(role = Role.Button, onClick = onSignClick)
                         } else {
                             Modifier
                         },

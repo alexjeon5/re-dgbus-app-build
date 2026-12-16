@@ -26,26 +26,26 @@ struct RidePromptBanner: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(titleText)
-                .font(.system(size: 15, weight: .bold))
+                .dgFont(.body, weight: .bold)
                 .foregroundStyle(Tokens.fg)
             if !ride.note.isEmpty {
                 Text(ride.note)
-                    .font(.system(size: 12))
+                    .dgFont(.caption)
                     .foregroundStyle(Tokens.muted)
             }
             HStack(spacing: 8) {
                 Button(action: onAccept) {
                     Text("네, 내릴 곳 고르기")
-                        .font(.system(size: 14, weight: .semibold))
+                        .dgFont(.subhead, weight: .semibold)
                         .foregroundStyle(Tokens.onAccent)
                         .frame(maxWidth: .infinity, minHeight: Tokens.touch)
                         .background(Tokens.accent, in: RoundedRectangle(cornerRadius: Tokens.radiusControl, style: .continuous))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.pressable)
 
                 Button(action: onDismiss) {
                     Text("아니요")
-                        .font(.system(size: 14, weight: .semibold))
+                        .dgFont(.subhead, weight: .semibold)
                         .foregroundStyle(Tokens.fg)
                         .padding(.horizontal, 16)
                         .frame(minHeight: Tokens.touch)
@@ -55,7 +55,7 @@ struct RidePromptBanner: View {
                                 .stroke(Tokens.line, lineWidth: 1)
                         )
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.pressable)
             }
         }
         .padding(12)
@@ -88,10 +88,10 @@ struct RidePickBox: View {
         VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("어디서 내리세요?")
-                    .font(.system(size: 15, weight: .bold))
+                    .dgFont(.body, weight: .bold)
                     .foregroundStyle(Tokens.fg)
                 Text("아래 노선도나 지도에서 내릴 정류장을 눌러 주세요")
-                    .font(.system(size: 12))
+                    .dgFont(.caption)
                     .foregroundStyle(Tokens.muted)
             }
 
@@ -102,7 +102,7 @@ struct RidePickBox: View {
                             let selected = ride.targetBsId == rec.bsId
                             Button { onPick(rec.bsId) } label: {
                                 Text("최근: \(rec.name)")
-                                    .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                                    .dgFont(.caption, weight: selected ? .semibold : .regular)
                                     .foregroundStyle(selected ? Tokens.accent : Tokens.fg)
                                     .padding(.horizontal, 12)
                                     .frame(minHeight: Tokens.chip)
@@ -111,7 +111,7 @@ struct RidePickBox: View {
                                     .frame(minHeight: Tokens.touch)
                                     .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.pressableSmall)
                             .accessibilityAddTraits(selected ? .isSelected : [])
                         }
                     }
@@ -122,7 +122,7 @@ struct RidePickBox: View {
                 let canConfirm = ride.targetBsId != nil
                 Button(action: onConfirm) {
                     Text(ride.targetName.map { "\($0)에서 내리기" } ?? "내릴 정류장을 골라 주세요")
-                        .font(.system(size: 14, weight: .semibold))
+                        .dgFont(.subhead, weight: .semibold)
                         .foregroundStyle(canConfirm ? Tokens.bg : Tokens.muted)
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
@@ -130,12 +130,12 @@ struct RidePickBox: View {
                         .background(canConfirm ? Tokens.fg : Tokens.bg2,
                                     in: RoundedRectangle(cornerRadius: Tokens.radiusControl, style: .continuous))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.pressable)
                 .disabled(!canConfirm)
 
                 Button(action: onCancel) {
                     Text("취소")
-                        .font(.system(size: 14, weight: .semibold))
+                        .dgFont(.subhead, weight: .semibold)
                         .foregroundStyle(Tokens.fg)
                         .padding(.horizontal, 16)
                         .frame(minHeight: Tokens.touch)
@@ -145,7 +145,7 @@ struct RidePickBox: View {
                         )
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.pressable)
             }
         }
     }
@@ -177,11 +177,11 @@ struct RideRidingBox: View {
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("다음 정류장에서 내리세요")
-                            .font(.system(size: 15, weight: .bold))
+                            .dgFont(.body, weight: .bold)
                             .foregroundStyle(Tokens.onAccent)
                         if let name = ride.targetName, !name.isEmpty {
                             Text("\(name) · \(ride.vibrate ? "진동 ✓" : "하차 준비")")
-                                .font(.system(size: 12))
+                                .dgFont(.caption)
                                 .foregroundStyle(Tokens.onAccent.opacity(0.9))
                         }
                     }
@@ -196,13 +196,13 @@ struct RideRidingBox: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text("내릴 곳 · \(ride.targetName ?? "")")
-                        .font(.system(size: 13, weight: .semibold))
+                        .dgFont(.footnote, weight: .semibold)
                         .foregroundStyle(Tokens.fg)
                         .lineLimit(1)
                     Spacer(minLength: 4)
                     if let next = ride.nextStopName, !next.isEmpty {
                         Text("다음 \(next)")
-                            .font(.system(size: 12))
+                            .dgFont(.caption)
                             .foregroundStyle(Tokens.muted)
                             .lineLimit(1)
                     }
@@ -212,13 +212,13 @@ struct RideRidingBox: View {
                     VStack(alignment: .leading, spacing: 2) {
                         if let next = ride.nextStopName, !next.isEmpty {
                             Text(next)
-                                .font(.system(size: 15, weight: .semibold))
+                                .dgFont(.body, weight: .semibold)
                                 .foregroundStyle(Tokens.fg)
                                 .lineLimit(1)
                         }
                         if !ride.vehicleLabel.isEmpty {
                             Text(ride.vehicleLabel)
-                                .font(.system(size: 12))
+                                .dgFont(.caption)
                                 .foregroundStyle(Tokens.muted)
                                 .lineLimit(1)
                         }
@@ -233,14 +233,14 @@ struct RideRidingBox: View {
                 RideProgressTrack(stopsLeft: ride.stopsLeft)
 
                 Text(noteText)
-                    .font(.system(size: 12))
+                    .dgFont(.caption)
                     .foregroundStyle(Tokens.muted)
                     .fixedSize(horizontal: false, vertical: true)
 
                 HStack(spacing: 8) {
                     Button(action: onChangeTarget) {
                         Text("내릴 곳 변경")
-                            .font(.system(size: 13, weight: .semibold))
+                            .dgFont(.footnote, weight: .semibold)
                             .foregroundStyle(Tokens.fg)
                             .frame(maxWidth: .infinity, minHeight: Tokens.touch)
                             .background(Tokens.bg, in: RoundedRectangle(cornerRadius: Tokens.radiusControl, style: .continuous))
@@ -249,16 +249,16 @@ struct RideRidingBox: View {
                                     .stroke(Tokens.line, lineWidth: 1)
                             )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.pressable)
 
                     Button(action: onEnd) {
                         Text("탑승 종료")
-                            .font(.system(size: 13, weight: .semibold))
+                            .dgFont(.footnote, weight: .semibold)
                             .foregroundStyle(Tokens.bg)
                             .frame(maxWidth: .infinity, minHeight: Tokens.touch)
                             .background(Tokens.fg, in: RoundedRectangle(cornerRadius: Tokens.radiusControl, style: .continuous))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.pressable)
                 }
             }
             .padding(12)
@@ -319,7 +319,7 @@ private struct RideProgressTrack: View {
     }
 }
 
-// MARK: - Haptics & local notification helpers (I11)
+// MARK: - Local notification helpers (I11). The haptic is `.sensoryFeedback(.success)` in RouteView.
 
 @MainActor
 enum RideAlertFeedback {
@@ -328,10 +328,6 @@ enum RideAlertFeedback {
     }
 
     static func fire(targetName: String?) {
-        let generator = UINotificationFeedbackGenerator()
-        generator.prepare()
-        generator.notificationOccurred(.warning)
-
         guard UIApplication.shared.applicationState != .active else { return }
         let content = UNMutableNotificationContent()
         content.title = "곧 내릴 정류장입니다"

@@ -160,7 +160,7 @@ struct MapLayer: View {
                     .frame(minHeight: Tokens.touch)
                     .background(Tokens.accent, in: Capsule())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.pressable)
             .accessibilityLabel("지도 다시 불러오기")
         }
         .padding(16)

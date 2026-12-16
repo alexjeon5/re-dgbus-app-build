@@ -1,7 +1,7 @@
 package net.hanggok.dgbus.android
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import net.hanggok.dgbus.android.ui.dgClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -41,7 +41,7 @@ internal fun HomeSearchField(onClick: () -> Unit, flat: Boolean, modifier: Modif
         modifier = modifier
             .defaultMinSize(minHeight = DgTokens.Size.touch)
             .then(if (flat) Modifier.clip(shape).background(colors.bg2) else Modifier.glass(shape = shape))
-            .clickable(role = Role.Button, onClick = onClick)
+            .dgClickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -72,7 +72,7 @@ internal fun HomeLocateButton(state: HomeLocateUi, onClick: () -> Unit, flat: Bo
             modifier = modifier
                 .size(DgTokens.Size.touch)
                 .then(if (flat) Modifier.clip(CircleShape) else Modifier.glass(shape = CircleShape))
-                .clickable(role = Role.Button, onClick = onClick)
+                .dgClickable(role = Role.Button, onClick = onClick)
                 .semantics { contentDescription = label },
             contentAlignment = Alignment.Center,
         ) {
@@ -88,7 +88,7 @@ internal fun HomeLocateButton(state: HomeLocateUi, onClick: () -> Unit, flat: Bo
                 .size(DgTokens.Size.touch)
                 .clip(CircleShape)
                 .then(if (tracking) Modifier.background(colors.accent) else Modifier)
-                .clickable(role = Role.Button, onClick = onClick)
+                .dgClickable(role = Role.Button, onClick = onClick)
                 .semantics { contentDescription = label; selected = state != HomeLocateUi.Off },
             contentAlignment = Alignment.Center,
         ) {
@@ -129,7 +129,7 @@ internal fun HomeBackChip(text: String, onClick: () -> Unit, flat: Boolean, modi
         modifier = modifier
             .defaultMinSize(minHeight = DgTokens.Size.touch)
             .then(if (flat) Modifier.clip(shape).background(colors.accentSoft) else Modifier.glass(shape = shape, strong = true))
-            .clickable(role = Role.Button, onClick = onClick)
+            .dgClickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -171,7 +171,7 @@ internal fun HomeSegment(
                     .defaultMinSize(minHeight = 38.dp)
                     .clip(RoundedCornerShape(DgTokens.Radius.control - 2.dp))
                     .then(if (on) Modifier.background(colors.bg) else Modifier)
-                    .clickable(role = Role.Tab) { onSelect(i) }
+                    .dgClickable(role = Role.Tab) { onSelect(i) }
                     .semantics { selected = on },
                 contentAlignment = Alignment.Center,
             ) {

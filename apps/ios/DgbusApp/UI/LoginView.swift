@@ -16,7 +16,7 @@ struct LoginView: View {
             Image(systemName: "bus.fill").font(.system(size: 44)).foregroundStyle(Tokens.accent)
             if auth.state == .expired || failed {
                 Text(failed ? "로그인하지 못했어" : "로그인이 만료됐어")
-                    .font(.system(size: 15)).foregroundStyle(Tokens.muted)
+                    .dgFont(.body).foregroundStyle(Tokens.muted)
             }
             Button {
                 guard !runner.isRunning else { return }
@@ -27,7 +27,7 @@ struct LoginView: View {
                 }
             } label: {
                 Text(auth.state == .expired ? "다시 연결" : "로그인")
-                    .font(.system(size: 15, weight: .semibold))
+                    .dgFont(.body, weight: .semibold)
                     .frame(maxWidth: 280, minHeight: Tokens.touch)
             }
             .disabled(runner.isRunning)
