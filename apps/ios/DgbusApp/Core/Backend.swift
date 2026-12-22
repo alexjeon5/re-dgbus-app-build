@@ -9,6 +9,11 @@ protocol DgbusBackend: AnyObject {
     var lastError: String? { get }
     var connection: Store<ConnectionState> { get }
     var auth: Store<AuthState> { get }
+    var server: Store<ServerUi> { get }
+    /// The new build to announce; nil = none.
+    var update: Store<AppUpdateUi?> { get }
+    /// False when this build carries no update address.
+    var updatesEnabled: Bool { get }
     var favorites: Store<[Favorite]> { get }
     var theme: Store<ThemePref> { get }
     var layers: Store<MapLayersUi> { get }
@@ -38,8 +43,12 @@ protocol DgbusBackend: AnyObject {
     func onForeground()
     func onBackground()
 
-    func loginUrl() -> URL?
-    func completeLogin(callbackUrl: String) async -> Bool
+    func checkForUpdate() async -> UpdateCheckUi
+
+    /// The login page to open in the browser; nil when the gateway did not answer.
+    func beginLogin() async -> URL?
+    /// Returns when the user has signed in on that page (true), or on failure and cancellation (false).
+    func awaitLogin() async -> Bool
     func logout() async
 }
 

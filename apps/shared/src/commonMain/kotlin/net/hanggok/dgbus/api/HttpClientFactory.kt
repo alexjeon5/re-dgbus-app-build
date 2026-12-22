@@ -16,9 +16,9 @@ import net.hanggok.dgbus.model.DgbusJson
 /**
  * The single HTTP client of the shared module (REST and the v2 WebSocket).
  *
- * - base URL from [DgbusConfig.baseUrl]
+ * - base URL from [DgbusConfig.baseUrl]; [current] is read for every request, so the server can change
  * - [extraHeaders] is evaluated for every request to the host of [DgbusConfig.baseUrl],
- *   including the WebSocket handshake (used for the `CF-Access-Client-*` headers). Requests to
+ *   including the WebSocket handshake (used for the access token). It gets that host. Requests to
  *   any other host never get them.
  * - redirects are not followed: when the access gateway rejects the token it answers with a
  *   redirect to its login page, and following it would send the secret to that host
@@ -31,11 +31,12 @@ import net.hanggok.dgbus.model.DgbusJson
  */
 fun createHttpClient(
     config: DgbusConfig,
-    extraHeaders: () -> Map<String, String> = { emptyMap() },
+    extraHeaders: (host: String) -> Map<String, String> = { emptyMap() },
     engine: HttpClientEngine? = null,
     onAuthRejected: () -> Unit = {},
+    current: () -> DgbusConfig = { config },
 ): HttpClient {
-    val baseHost = runCatching { Url(config.baseUrl).host }.getOrNull()
+    fun baseHost() = runCatching { Url(current().baseUrl).host }.getOrNull()
     val block: HttpClientConfig<*>.() -> Unit = {
         expectSuccess = false
         followRedirects = false
@@ -46,17 +47,17 @@ fun createHttpClient(
         install(HttpTimeout) { connectTimeoutMillis = REQUEST_TIMEOUT_MS }
         install(createClientPlugin("DgbusExtraHeaders") {
             onRequest { request, _ ->
-                if (request.url.host == baseHost) {
-                    for ((name, value) in extraHeaders()) request.headers[name] = value
+                if (request.url.host == baseHost()) {
+                    for ((name, value) in extraHeaders(request.url.host)) request.headers[name] = value
                 }
             }
             onResponse { response ->
-                if (response.call.request.url.host == baseHost && response.status.value in AUTH_REJECTED_STATUSES) {
+                if (response.call.request.url.host == baseHost() && response.status.value in AUTH_REJECTED_STATUSES) {
                     onAuthRejected()
                 }
             }
         })
-        defaultRequest { url(config.baseUrl) }
+        defaultRequest { url(current().baseUrl) }
     }
     return if (engine != null) HttpClient(engine, block) else HttpClient(block)
 }

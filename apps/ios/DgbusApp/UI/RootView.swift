@@ -12,7 +12,8 @@ struct RootView: View {
     @ObservedObject private var layers: Store<MapLayersUi>
     @ObservedObject private var catalog: Store<[CatalogStopPos]>
     @ObservedObject private var notices: Store<NoticeUi?>
-    @State private var showLogin = false
+    @ObservedObject private var update: Store<AppUpdateUi?>
+    @State private var cover: Cover?
     @State private var snap: SheetSnap = .half
     @State private var liveSheetHeight: CGFloat = 0
     @State private var sheetDragging = false
@@ -20,9 +21,15 @@ struct RootView: View {
     @State private var startGeoRequested = false
     @State private var startGpsApplied = false
 
+    private enum Cover: String, Identifiable {
+        case login, update
+        var id: String { rawValue }
+    }
+
     init(env: AppEnvironment) {
         _home = StateObject(wrappedValue: env.backend.homeStore())
         auth = env.backend.auth
+        update = env.backend.update
         connection = env.backend.connection
         favorites = env.backend.favorites
         layers = env.backend.layers
@@ -68,7 +75,13 @@ struct RootView: View {
         .background(Tokens.bg)
         .sheet(isPresented: $router.showSearch) { SearchView() }
         .sheet(isPresented: $router.showSettings) { SettingsView() }
-        .fullScreenCover(isPresented: $showLogin) { LoginView() }
+        .fullScreenCover(item: $cover) { cover in
+            switch cover {
+            case .login: LoginView()
+            case .update:
+                if let new = update.state { UpdateView(update: new) { update.send(.updateLater) } }
+            }
+        }
         .confirmationDialog(
             "겹친 버스 선택",
             isPresented: Binding(get: { clusterBuses != nil }, set: { if !$0 { clusterBuses = nil } }),
@@ -83,7 +96,8 @@ struct RootView: View {
             Button("닫기", role: .cancel) { clusterBuses = nil }
         }
         .sensoryFeedback(.error, trigger: router.errorTick)
-        .onChange(of: auth.state, initial: true) { _, _ in showLogin = needsLogin }
+        .onChange(of: auth.state, initial: true) { _, _ in showCover() }
+        .onChange(of: update.state) { _, _ in showCover() }
         .onChange(of: home.state, initial: true) { _, _ in publishWidget() }
         .onChange(of: favorites.state) { _, _ in publishWidget() }
         .onChange(of: location.denied) { _, d in if d { router.toast("위치 권한이 꺼져 있어요. 설정에서 켜 주세요", error: true) } }
@@ -128,6 +142,25 @@ struct RootView: View {
             home.stop()
             notices.stop()
         }
+    }
+
+    /// Login first, then the new version. An open sheet has to go before a cover can show.
+    @MainActor
+    private func showCover() {
+        guard wantedCover != nil, router.showSettings || router.showSearch else {
+            cover = wantedCover
+            return
+        }
+        router.showSettings = false
+        router.showSearch = false
+        Task {
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            cover = wantedCover
+        }
+    }
+
+    private var wantedCover: Cover? {
+        needsLogin ? .login : (update.state != nil ? .update : nil)
     }
 
     // MARK: start position (MP1)

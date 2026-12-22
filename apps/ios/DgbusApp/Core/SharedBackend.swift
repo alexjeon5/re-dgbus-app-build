@@ -13,6 +13,10 @@ final class SharedBackend: DgbusBackend {
 
     let connection: Store<ConnectionState>
     let auth: Store<AuthState>
+    let server: Store<ServerUi>
+    let update: Store<AppUpdateUi?>
+    let updatesEnabled: Bool
+    private var pendingLogin: Shared.PendingLogin?
     let favorites: Store<[Favorite]>
     let theme: Store<ThemePref>
     let layers: Store<MapLayersUi>
@@ -27,11 +31,30 @@ final class SharedBackend: DgbusBackend {
     private var routeMotions: [String: SharedMotionProvider] = [:]
 
     init() {
-        let d = Dgbus(config: DgbusConfig(baseUrl: "https://test.hanggok.net", protocolVersion: 2),
+        let d = Dgbus(config: DgbusConfig(
+                          baseUrl: "https://test.hanggok.net", protocolVersion: 2, liveSocket: true,
+                          appBuild: Int32(Self.info("CFBundleVersion")) ?? 0,
+                          updateBaseUrl: Self.info("DgbusUpdateBaseURL")),
                       platform: PlatformDeps())
         dgbus = d
         connection = Store(initial: .connecting, updates: Self.stream(d.connection) { SharedMapping.map($0) })
         auth = Store(initial: .notRequired, updates: Self.stream(d.auth.state) { SharedMapping.map($0) })
+        let servers = d.servers
+        server = Store(
+            initial: SharedMapping.map(servers.current.value),
+            updates: Self.stream(servers.current) { SharedMapping.map($0) },
+            send: { if case .setServer(let s) = $0 { servers.select(server: SharedMapping.unmap(s)) } }
+        )
+        updatesEnabled = d.updates?.enabled ?? false
+        if let updates = d.updates {
+            update = Store(
+                initial: nil,
+                updates: Self.stream(updates.prompt) { $0.map { SharedMapping.map($0) } },
+                send: { if case .updateLater = $0 { updates.later() } }
+            )
+        } else {
+            update = Store(initial: nil, updates: AsyncStream { $0.finish() })
+        }
         favorites = Store(
             initial: d.favorites.items.value.map { SharedMapping.map($0) },
             updates: Self.stream(d.favorites.items) { $0.map { SharedMapping.map($0) } },
@@ -385,11 +408,26 @@ final class SharedBackend: DgbusBackend {
     func onForeground() { dgbus.onForeground() }
     func onBackground() { dgbus.onBackground() }
 
-    func loginUrl() -> URL? { URL(string: dgbus.auth.loginUrl()) }
+    func checkForUpdate() async -> UpdateCheckUi {
+        guard let updates = dgbus.updates, let result = try? await updates.checkNow() else { return .failed }
+        switch result {
+        case .newer: return .newer
+        case .upToDate: return .upToDate
+        case .failed: return .failed
+        case .off: return .off
+        }
+    }
 
-    func completeLogin(callbackUrl: String) async -> Bool {
+    func beginLogin() async -> URL? {
+        pendingLogin = try? await dgbus.auth.beginLogin()
+        return pendingLogin.flatMap { URL(string: $0.url) }
+    }
+
+    func awaitLogin() async -> Bool {
+        guard let login = pendingLogin else { return false }
         do {
-            try await dgbus.auth.completeLogin(callbackUrl: callbackUrl)
+            try await dgbus.auth.awaitLogin(login: login)
+            pendingLogin = nil
             return true
         } catch {
             return false
@@ -399,6 +437,10 @@ final class SharedBackend: DgbusBackend {
     func logout() async { try? await dgbus.auth.logout() }
 
     // MARK: caches & helpers
+
+    private static func info(_ key: String) -> String {
+        Bundle.main.object(forInfoDictionaryKey: key) as? String ?? ""
+    }
 
     private func cachedRouteStore(routeId: String, routeNo: String?) -> Shared.RouteStore {
         if let existing = routeStores[routeId] { return existing }

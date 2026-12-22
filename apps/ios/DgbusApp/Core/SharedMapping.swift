@@ -29,6 +29,24 @@ enum SharedMapping {
         }
     }
 
+    static func map(_ s: Shared.ServerId) -> ServerUi {
+        switch s {
+        case .test: return .test
+        case .original: return .original
+        }
+    }
+
+    static func unmap(_ s: ServerUi) -> Shared.ServerId {
+        switch s {
+        case .test: return .test
+        case .original: return .original
+        }
+    }
+
+    static func map(_ u: Shared.AppUpdate) -> AppUpdateUi {
+        AppUpdateUi(versionName: u.versionName, notes: u.notes, ipaUrl: u.fileUrl, manifestUrl: u.manifestUrl)
+    }
+
     static func map(_ s: Shared.ThemePref) -> ThemePref {
         switch s {
         case .system: return .system

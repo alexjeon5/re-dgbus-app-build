@@ -216,58 +216,6 @@ class NavStateTest {
     }
 
     @Test
-    fun shouldCompleteLoginDecisionRules() {
-        assertTrue(
-            shouldCompleteLogin(
-                scheme = "dgbus",
-                host = "auth",
-                authIsLoginState = true,
-                fromRecreation = false,
-            ),
-        )
-        assertFalse(
-            shouldCompleteLogin(
-                scheme = "dgbus",
-                host = "auth",
-                authIsLoginState = true,
-                fromRecreation = true,
-            ),
-        )
-        assertFalse(
-            shouldCompleteLogin(
-                scheme = "dgbus",
-                host = "other",
-                authIsLoginState = true,
-                fromRecreation = false,
-            ),
-        )
-        assertFalse(
-            shouldCompleteLogin(
-                scheme = "https",
-                host = "auth",
-                authIsLoginState = true,
-                fromRecreation = false,
-            ),
-        )
-        assertFalse(
-            shouldCompleteLogin(
-                scheme = "dgbus",
-                host = "auth",
-                authIsLoginState = false,
-                fromRecreation = false,
-            ),
-        )
-        assertFalse(
-            shouldCompleteLogin(
-                scheme = null,
-                host = null,
-                authIsLoginState = true,
-                fromRecreation = false,
-            ),
-        )
-    }
-
-    @Test
     fun aStopOpenedFromARouteKnowsThatRoute() {
         val a = Dest.Route("a")
         val b = Dest.Route("b", "401")

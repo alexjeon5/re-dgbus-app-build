@@ -2,9 +2,6 @@ package net.hanggok.dgbus.android
 
 import net.hanggok.dgbus.android.ui.DgHaptic
 import net.hanggok.dgbus.android.ui.rememberDgHaptics
-import android.content.Intent
-import android.net.Uri
-import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.background
 import net.hanggok.dgbus.android.ui.dgClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -33,7 +30,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import net.hanggok.dgbus.auth.AuthManager
+import net.hanggok.dgbus.android.login.LoginFlow
 import net.hanggok.dgbus.auth.AuthState
 import net.hanggok.dgbus.android.ui.Dg
 import net.hanggok.dgbus.android.ui.DgIcons
@@ -42,21 +39,16 @@ import net.hanggok.dgbus.android.ui.GlassPanel
 
 @Composable
 fun LoginScreen(
-    auth: AuthManager,
+    login: LoginFlow,
     state: AuthState,
-    onDone: () -> Unit,
+    onUseTestServer: () -> Unit,
 ) {
     val colors = Dg.colors
     val context = LocalContext.current
-    val failed by loginFailed.collectAsState()
+    val phase by login.phase.collectAsState()
+    val failed = phase == LoginFlow.Phase.Failed
     val haptics = rememberDgHaptics()
     LaunchedEffect(failed) { if (failed) haptics.perform(DgHaptic.Error) }
-
-    LaunchedEffect(state) {
-        if (state is AuthState.Authenticated || state is AuthState.NotRequired) {
-            onDone()
-        }
-    }
 
     Box(
         modifier = Modifier
@@ -133,27 +125,34 @@ fun LoginScreen(
                         .height(48.dp)
                         .clip(buttonShape)
                         .background(colors.accent)
-                        .dgClickable(role = Role.Button) {
-                            loginFailed.value = false
-                            val uri = Uri.parse(auth.loginUrl())
-                            val customTabs = CustomTabsIntent.Builder()
-                                .setShowTitle(true)
-                                .build()
-                            runCatching { customTabs.launchUrl(context, uri) }
-                                .onFailure {
-                                    runCatching {
-                                        context.startActivity(Intent(Intent.ACTION_VIEW, uri))
-                                    }
-                                }
-                        },
+                        .dgClickable(enabled = phase != LoginFlow.Phase.Opening, role = Role.Button) { login.start(context) },
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = if (state is AuthState.Expired) "다시 로그인" else "로그인",
+                        text = when {
+                            phase == LoginFlow.Phase.Opening -> "여는 중"
+                            state is AuthState.Expired -> "다시 로그인"
+                            else -> "로그인"
+                        },
                         color = colors.onAccent,
                         fontSize = DgTokens.Type.bodySize,
                         fontWeight = DgTokens.Type.strongWeight,
                     )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .padding(top = 8.dp)
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .clip(buttonShape)
+                        .dgClickable(role = Role.Button) {
+                            login.cancel()
+                            onUseTestServer()
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(text = "테스트 서버 사용", color = colors.accent, fontSize = DgTokens.Type.bodySize)
                 }
             }
         }

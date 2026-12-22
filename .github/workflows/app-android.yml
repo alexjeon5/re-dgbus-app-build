@@ -7,6 +7,8 @@ on:
       - 'apps/android/**'
       - 'apps/shared/**'
       - 'apps/design/**'
+      - 'apps/CHANGES.md'
+      - 'apps/release_info.py'
       - 'docs/contract/**'
       - 'apps/settings.gradle.kts'
       - 'apps/build.gradle.kts'
@@ -58,6 +60,7 @@ jobs:
       - name: Test and assemble debug APK
         env:
           NAVER_MAP_CLIENT_ID: ${{ secrets.NAVER_MAP_CLIENT_ID }}
+          APP_BUILD: ${{ github.run_number }}
         run: |
           # :shared:jvmTest needs docs/contract (not mirrored to the public build repo); it runs on the dev host.
           cd apps && ./gradlew --no-daemon :androidApp:testDebugUnitTest :androidApp:assembleDebug
@@ -75,20 +78,22 @@ jobs:
       - name: Publish debug APK to apk-latest prerelease
         env:
           GH_TOKEN: ${{ github.token }}
+          APP_BUILD: ${{ github.run_number }}
         run: |
           new_asset="dgbus-android-debug-${GITHUB_SHA}.apk"
-          notes="commit: ${GITHUB_SHA}
-          ref: ${GITHUB_REF_NAME}
-          built: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          notes=$(python3 apps/release_info.py notes)
+          python3 apps/release_info.py latest "out/${new_asset}" > out/latest.json
 
           if ! gh release view apk-latest >/dev/null 2>&1; then
-            gh release create apk-latest "out/${new_asset}" \
+            gh release create apk-latest "out/${new_asset}" out/latest.json \
               --prerelease \
               --title "Latest Android debug APK" \
               --notes "$notes" \
               --target "$GITHUB_SHA"
           else
             gh release upload apk-latest "out/${new_asset}" --clobber
+            # The installed apps read this file, so it changes only once its APK is there.
+            gh release upload apk-latest out/latest.json --clobber
             for old in $(gh release view apk-latest --json assets --jq '.assets[].name' | grep '^dgbus-android-debug-.*\.apk$' || true); do
               if [ "$old" != "$new_asset" ]; then
                 gh release delete-asset apk-latest "$old" -y

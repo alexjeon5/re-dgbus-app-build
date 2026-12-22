@@ -8,6 +8,9 @@ struct SettingsView: View {
     /// Developer error log under the version. On by default while the app is in development; switch the default to false for release.
     @AppStorage("devLog") private var showDevLog = true
     @EnvironmentObject private var auth: Store<AuthState>
+    @EnvironmentObject private var server: Store<ServerUi>
+    @State private var checking = false
+    @State private var checked: UpdateCheckUi?
     @EnvironmentObject private var favorites: Store<[Favorite]>
     @Environment(\.dismiss) private var dismiss
 
@@ -65,6 +68,17 @@ struct SettingsView: View {
                         .accessibilityLabel("화면 테마")
                 }
 
+                Section("서버") {
+                    SegmentBar(
+                        items: ServerUi.allCases.map { .init(id: $0, title: $0.title) },
+                        selection: server.state
+                    ) { server.send(.setServer($0)) }
+                        .frame(minHeight: Tokens.touch)
+                        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+                        .listRowBackground(Color.clear)
+                        .accessibilityLabel("서버")
+                }
+
                 group("표시할 정보", info)
                 group("지도", map)
                 group("알림", alerts)
@@ -112,6 +126,32 @@ struct SettingsView: View {
                                 favorites.send(.moveFavorite(from: f, to: to > f ? to - 1 : to))
                             }
                         }
+                    }
+                }
+
+                if env.backend.updatesEnabled {
+                    Section {
+                        Button {
+                            checking = true
+                            Task {
+                                checked = await env.backend.checkForUpdate()
+                                checking = false
+                            }
+                        } label: {
+                            HStack {
+                                Text("업데이트 확인").foregroundStyle(Tokens.fg)
+                                Spacer()
+                                if checking {
+                                    ProgressView()
+                                } else if checked == .upToDate {
+                                    Text("최신 버전").foregroundStyle(Tokens.muted)
+                                } else if checked == .failed {
+                                    Text("확인 실패").foregroundStyle(Tokens.muted)
+                                }
+                            }
+                            .frame(minHeight: Tokens.touch)
+                        }
+                        .disabled(checking)
                     }
                 }
 

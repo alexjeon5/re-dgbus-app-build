@@ -11,13 +11,17 @@ android {
         applicationId = "com.hanggok.dgbus.android"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
+        // CI passes its run number; it is what the update check compares.
+        versionCode = System.getenv("APP_BUILD")?.toIntOrNull() ?: 1
         versionName = "0.1.0"
         // Naver Maps client id: -PnaverClientId=... or env NAVER_MAP_CLIENT_ID
         val naverId = (project.findProperty("naverClientId") as String?) ?: System.getenv("NAVER_MAP_CLIENT_ID") ?: ""
         manifestPlaceholders["naverClientId"] = naverId
         buildConfigField("String", "NAVER_CLIENT_ID", "\"$naverId\"")
-        buildConfigField("String", "BASE_URL", "\"https://test.hanggok.net\"")
+        // Folder with latest.json of the newest published APK; local builds (no APP_BUILD) do not check.
+        val updates = if (System.getenv("APP_BUILD") == null) "" else
+            "https://github.com/alexjeon5/re-dgbus-app-build/releases/download/apk-latest/"
+        buildConfigField("String", "UPDATE_BASE_URL", "\"$updates\"")
     }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions {

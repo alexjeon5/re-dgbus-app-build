@@ -7,6 +7,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -16,6 +17,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.transformWhile
@@ -104,6 +106,8 @@ class LiveHub(
     private val random: Random = Random.Default,
     private val onAuthRejected: () -> Unit = {},
     private val wallClock: () -> Long = { Clock.System.now().toEpochMilliseconds() },
+    /** Read for every connection, so the server can change ([onServerChanged]). */
+    private val current: () -> DgbusConfig = { config },
 ) : LiveFeed {
 
     /** Called for a snap / delta / status that failed to decode: `(type, subscription id)`. Logging hook. */
@@ -112,11 +116,14 @@ class LiveHub(
     /** Bumped by [retryNow]; waits that end on a change of it wake up at once. */
     private val retryEpoch = MutableStateFlow(0)
 
+    /** Bumped by [onServerChanged]: the running loop is cancelled and starts over on the new server. */
+    private val restarts = MutableStateFlow(0)
+
     private val _connection = MutableStateFlow<ConnectionState>(ConnectionState.Connecting)
     override val connection: StateFlow<ConnectionState> = _connection.asStateFlow()
 
     private val commands = Channel<Cmd>(Channel.UNLIMITED)
-    private val runner: Lazy<Job> = lazy { scope.launch { run() } }
+    private val runner: Lazy<Job> = lazy { scope.launch { restarts.collectLatest { run() } } }
 
     // --- state owned by the event loop ---
     private val subs = ArrayList<Handle>()
@@ -135,6 +142,11 @@ class LiveHub(
     /** Wakes the hub from an auth pause, a reconnect backoff or the polling wait and reconnects at once. */
     override fun retryNow() {
         retryEpoch.update { it + 1 }
+    }
+
+    /** The configured server changed: drops the connection, whatever its state, and connects to the new one at once. */
+    fun onServerChanged() {
+        restarts.update { it + 1 }
     }
 
     /**
@@ -257,10 +269,23 @@ class LiveHub(
     private enum class Outcome { Dropped, UpdateRequired }
 
     private suspend fun run() {
+        val poll = PollTransport()
+        try {
+            if (current().liveSocket) {
+                runSocket(poll)
+            } else {
+                poll.begin(ConnectionState.Live)
+                awaitWithCommands { awaitCancellation() }
+            }
+        } finally {
+            poll.end()
+        }
+    }
+
+    private suspend fun runSocket(poll: PollTransport) {
         var failStreak = 0
         var polling = false
         var immediate = false
-        val poll = PollTransport()
         while (true) {
             if (!polling) {
                 _connection.value = ConnectionState.Connecting
@@ -352,13 +377,13 @@ class LiveHub(
     }
 
     private fun wsUrl(): String {
-        val base = config.baseUrl.trim().trimEnd('/')
+        val base = current().baseUrl.trim().trimEnd('/')
         val ws = when {
             base.startsWith("https://") -> "wss://" + base.removePrefix("https://")
             base.startsWith("http://") -> "ws://" + base.removePrefix("http://")
             else -> base
         }
-        return "$ws/ws?v=${config.protocolVersion}"
+        return "$ws/ws?v=${current().protocolVersion}"
     }
 
     private suspend fun connectAndHello(): Attempt {
@@ -377,7 +402,7 @@ class LiveHub(
         try {
             val first = withTimeoutOrNull(tuning.helloTimeoutMs) { readHello(ws) }
             result = when {
-                first is Hello && first.minProtocol > config.protocolVersion -> Attempt.UpdateRequired
+                first is Hello && first.minProtocol > current().protocolVersion -> Attempt.UpdateRequired
                 first is Hello -> Attempt.Ok(ws, first)
                 first is ErrorMsg -> Attempt.UpdateRequired
                 ws.closeCode() == CLOSE_UNSUPPORTED_VERSION -> Attempt.UpdateRequired
@@ -417,19 +442,20 @@ class LiveHub(
         private val status = MutableStateFlow<Map<Handle, Boolean>>(emptyMap())
         private var watcher: Job? = null
 
-        fun begin() {
+        /** [okState] is shown while polling works; [ConnectionState.Live] when the server offers nothing better. */
+        fun begin(okState: ConnectionState = ConnectionState.Polling) {
             if (active.value) return
             active.value = true
             status.value = emptyMap()
             transport = this
-            _connection.value = ConnectionState.Polling
+            _connection.value = okState
             // one writer derives the state from all handles: Offline only when every handle fails
             watcher = scope.launch {
                 status.collect { st ->
                     val now = _connection.value
-                    if (active.value && (now is ConnectionState.Polling || now is ConnectionState.Offline)) {
+                    if (active.value && (now == okState || now is ConnectionState.Offline)) {
                         _connection.value =
-                            if (st.isEmpty() || st.values.any { it }) ConnectionState.Polling else ConnectionState.Offline
+                            if (st.isEmpty() || st.values.any { it }) okState else ConnectionState.Offline
                     }
                 }
             }

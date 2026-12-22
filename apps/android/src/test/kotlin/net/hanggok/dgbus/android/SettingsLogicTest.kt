@@ -56,4 +56,13 @@ class SettingsLogicTest {
     fun noVersionRowWithoutVersion() {
         assertTrue(settingsRows(false, "").none { it is SettingsRow.Version })
     }
+
+    @Test
+    fun updateAndLogoutShowOnlyWhenTheyWork() {
+        val plain = settingsRows(false, "0.1.0")
+        assertTrue(SettingsRow.Server in plain)
+        assertFalse(SettingsRow.Update in plain || SettingsRow.Logout in plain)
+        val all = settingsRows(false, "0.1.0", loggedIn = true, canUpdate = true)
+        assertTrue(SettingsRow.Update in all && SettingsRow.Logout in all)
+    }
 }

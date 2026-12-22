@@ -8,6 +8,12 @@ import kotlinx.serialization.json.JsonObject
 data class DgbusConfig(
     val baseUrl: String = "https://test.hanggok.net",
     val protocolVersion: Int = 2,
+    /** False for a server without the v2 WebSocket: the hub uses v1 polling only. */
+    val liveSocket: Boolean = true,
+    /** Build number of this app, 0 when unknown (then no update check runs). */
+    val appBuild: Int = 0,
+    /** Folder with `latest.json` for the update check; blank turns the check off. */
+    val updateBaseUrl: String = "",
 )
 
 sealed interface ConnectionState {

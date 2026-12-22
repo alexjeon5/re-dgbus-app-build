@@ -1,212 +1,199 @@
 package net.hanggok.dgbus.auth
 
-import io.ktor.http.URLBuilder
 import io.ktor.http.Url
-import io.ktor.http.parseQueryString
-import io.ktor.http.takeFrom
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import net.hanggok.dgbus.DgbusConfig
 import net.hanggok.dgbus.platform.SecureStore
-import net.hanggok.dgbus.platform.secureRandomBytes
 import kotlin.time.Clock
 
 /**
- * Cloudflare Access service-token auth. The user signs in once in the system browser
- * ([loginUrl]); the browser returns to the app with a callback URL that carries the issued
- * token, which [completeLogin] stores in the [SecureStore]. From then on [headers] adds
- * `CF-Access-Client-Id` / `CF-Access-Client-Secret` to every request.
+ * Cloudflare Access session of the server in use. The user signs in once in the system browser
+ * ([beginLogin], [awaitLogin]); the tokens stay in the [SecureStore] and [headers] adds the app token to every
+ * request. When the app token runs out it is renewed in the background with the org token, so the login page
+ * comes back only when that one has run out too.
  *
- * Callback URL (the server-side issuing endpoint is not built yet; this is the agreed shape):
- * `dgbus://auth#id=<client id>&secret=<client secret>&state=<state>&expiresAt=<epoch>`. The
- * scheme and host must be exactly `dgbus` and `auth`. `state` is the random value that
- * [loginUrl] put into the login page URL; the server echoes it back, and it is accepted once.
- * The parameters are read from the fragment, or from the query when there is no fragment.
- * `expiresAt` is optional; values below 100_000_000_000 are read as epoch seconds, larger ones
- * as epoch milliseconds, and it is kept as epoch milliseconds.
+ * The open test host `test.hanggok.net` needs no login: the state is [AuthState.NotRequired] and no headers are
+ * sent. [current] is read each time, and [onServerChanged] follows a change of the server; the tokens of the
+ * other server are kept.
  *
- * The open test host `test.hanggok.net` needs no login: the state is [AuthState.NotRequired]
- * and no headers are sent.
- *
- * The token is read from the [SecureStore] once and kept in memory, so [headers] is cheap on
- * every request. Safe to call from any thread.
+ * The tokens are read from the [SecureStore] once and kept in memory. Safe to call from any thread.
  */
 class AuthManager(
-    private val config: DgbusConfig,
+    config: DgbusConfig,
     private val secure: SecureStore,
     private val clock: Clock = Clock.System,
+    private val gateway: AccessGateway? = null,
+    /** Runs the silent renewal; without it a token that ran out needs a new login. */
+    private val scope: CoroutineScope? = null,
+    private val current: () -> DgbusConfig = { config },
 ) {
-    /** What is stored: null parts mean "not stored". [headers] is prebuilt for the hot path. */
-    private class Token(val id: String?, val secret: String?, val expiresAt: Long?) {
-        val headers: Map<String, String> =
-            if (id != null && secret != null) {
-                mapOf("CF-Access-Client-Id" to id, "CF-Access-Client-Secret" to secret)
-            } else {
-                emptyMap()
-            }
-        val complete: Boolean get() = id != null && secret != null
+    /** The tokens in memory; expiries are epoch milliseconds, null when a token carries none. */
+    private class Session(val app: String?, val org: String?) {
+        val appExpiresAt = app?.let(AccessGateway::expiryOf)
+        val orgExpiresAt = org?.let(AccessGateway::expiryOf)
+        val headers: Map<String, String> = if (app != null) mapOf(TOKEN_HEADER to app) else emptyMap()
     }
 
-    private val notRequired = hostOf(config.baseUrl) == OPEN_HOST
-    private val cache = MutableStateFlow<Token?>(null)
-    private val pendingState = MutableStateFlow<String?>(null)
-    private val _state = MutableStateFlow(initialState())
+    private val session = MutableStateFlow(Session(secure.get(KEY_APP), secure.get(KEY_ORG)))
+    private val renewing = MutableStateFlow(false)
+
+    /** Start times of the last renewals; written only while [renewing] is held. */
+    private var renewals: List<Long> = emptyList()
+    private val _state = MutableStateFlow(stateNow())
     val state: StateFlow<AuthState> = _state.asStateFlow()
 
-    /**
-     * Page that starts the login in the system browser. Adds a fresh random `state` that the
-     * callback must return; a second call replaces the first one.
-     */
-    fun loginUrl(): String {
-        val loginState = newLoginState()
-        pendingState.value = loginState
-        // Kept in the secure store too so a login survives the app being killed in the browser.
-        // Memory alone still works when the store refuses the write.
-        runCatching { secure.put(KEY_LOGIN_STATE, loginState) }
-        val url = URLBuilder().takeFrom(config.baseUrl.trimEnd('/') + LOGIN_PATH)
-        url.parameters.append("redirect", CALLBACK)
-        url.parameters.append("state", loginState)
-        return url.buildString()
+    init {
+        renewIfRunOut()
     }
 
-    /**
-     * Stores the token carried by [callbackUrl]. Throws when the URL is not `dgbus://auth`, when
-     * its `state` is missing or not the one from the last [loginUrl] (a state is accepted once),
-     * when it has no id or no secret, when the host needs no login, or when the token cannot be
-     * stored (callable from Swift as a throwing call). A failed store leaves the previous token.
-     */
+    /** First step of a login: the page to open in the system browser is [PendingLogin.url]. */
     @Throws(Exception::class)
-    suspend fun completeLogin(callbackUrl: String) {
-        if (notRequired) throw IllegalStateException("login is not required for this host")
-        val url = Url(callbackUrl)
-        if (!url.protocol.name.equals(CALLBACK_SCHEME, ignoreCase = true) ||
-            !url.host.equals(CALLBACK_HOST, ignoreCase = true) ||
-            url.user != null || url.password != null ||
-            (url.encodedPath.isNotEmpty() && url.encodedPath != "/")
-        ) {
-            error("callback is not $CALLBACK")
-        }
-        val params = parse(url)
-        val expectedState = consumeLoginState() ?: error("no login in progress")
-        if (params["state"] != expectedState) error("callback state does not match")
-        val id = params["id"]?.takeIf { it.isNotBlank() } ?: error("callback has no id")
-        val secret = params["secret"]?.takeIf { it.isNotBlank() } ?: error("callback has no secret")
-        val expiresAt = params["expiresAt"]?.let { raw ->
-            val n = raw.toLongOrNull() ?: error("invalid expiresAt")
-            if (n < SECONDS_LIMIT) n * 1000 else n
-        }
-        val previous = token()
-        try {
-            secure.put(KEY_ID, id)
-            secure.put(KEY_SECRET, secret)
-            if (expiresAt != null) secure.put(KEY_EXPIRES, expiresAt.toString()) else secure.remove(KEY_EXPIRES)
-        } catch (e: Throwable) {
-            restore(previous)
-            throw e
-        }
-        cache.value = Token(id, secret, expiresAt)
-        _state.value = AuthState.Authenticated(expiresAt)
+    suspend fun beginLogin(): PendingLogin {
+        check(!notRequired()) { "login is not required for this server" }
+        return (gateway ?: error("no login gateway")).beginLogin(current().baseUrl)
     }
 
+    /** Second step: returns once the user has signed in and the tokens are stored. Cancel it to give up. */
+    @Throws(Exception::class)
+    suspend fun awaitLogin(login: PendingLogin) {
+        val tokens = (gateway ?: error("no login gateway")).awaitTokens(login)
+        store(tokens.app, tokens.org)
+    }
+
+    @Throws(Exception::class)
     suspend fun logout() {
-        // The in-memory token goes first so no request is signed with it while the store clears.
-        cache.value = Token(null, null, null)
-        pendingState.value = null
-        secure.remove(KEY_ID)
-        secure.remove(KEY_SECRET)
-        secure.remove(KEY_EXPIRES)
-        secure.remove(KEY_LOGIN_STATE)
-        if (!notRequired) _state.value = AuthState.NeedsLogin
+        // The tokens in memory go first so no request is signed with them while the store clears.
+        session.value = Session(null, null)
+        secure.remove(KEY_APP)
+        secure.remove(KEY_ORG)
+        _state.value = stateNow()
     }
 
     /**
-     * Headers for the next request: the service token while authenticated, otherwise empty.
-     * Also moves the state to [AuthState.Expired] once the token has run out. Reads only memory.
+     * Headers for the next request to [host]: the app token for the server that needs it, otherwise empty.
+     * Starts the renewal once the token has run out. Reads only memory.
      */
-    fun headers(): Map<String, String> {
-        if (notRequired) return emptyMap()
-        val current = _state.value
-        if (current !is AuthState.Authenticated) return emptyMap()
-        val token = token()
-        val expiresAt = token.expiresAt
-        if (expiresAt != null && clock.now().toEpochMilliseconds() >= expiresAt) {
-            _state.update { if (it is AuthState.Authenticated) AuthState.Expired else it }
+    fun headers(host: String): Map<String, String> {
+        if (host != hostOf(current().baseUrl) || host == OPEN_HOST) return emptyMap()
+        if (_state.value !is AuthState.Authenticated) return emptyMap()
+        val s = session.value
+        if (isOver(s.appExpiresAt)) {
+            renewOrExpire()
             return emptyMap()
         }
-        return token.headers
+        return s.headers
     }
 
     /**
-     * The server refused the token (the access gateway answered 401/403 or a redirect to its login
-     * page, or the WebSocket upgrade was refused). Moves [AuthState.Authenticated] to
-     * [AuthState.Expired]; any other state stays. Idempotent; a later [completeLogin] recovers.
+     * The gateway refused a request (401, 403 or a redirect to its login page). Renews the token, or moves
+     * [AuthState.Authenticated] to [AuthState.Expired] when that is not possible. Any other state stays.
      */
     fun onServerRejected() {
+        if (_state.value is AuthState.Authenticated) renewOrExpire()
+    }
+
+    /** The server in use changed. */
+    fun onServerChanged() {
+        _state.value = stateNow()
+        renewIfRunOut()
+    }
+
+    private fun renewIfRunOut() {
+        if (_state.value is AuthState.Authenticated && isOver(session.value.appExpiresAt)) renewOrExpire()
+    }
+
+    private fun renewOrExpire() {
+        val before = session.value
+        val org = before.org
+        if (scope == null || gateway == null || org == null || isOver(before.orgExpiresAt)) return expire()
+        if (!renewing.compareAndSet(expect = false, update = true)) return
+        // A gateway that keeps refusing fresh tokens (access withdrawn) must not renew forever.
+        val now = clock.now().toEpochMilliseconds()
+        renewals = renewals.filter { now - it < RENEW_WINDOW_MS } + now
+        if (renewals.size > RENEW_MAX) {
+            renewing.value = false
+            return expire()
+        }
+        scope.launch {
+            try {
+                var wait = RETRY_MS
+                while (!notRequired() && session.value === before) {
+                    val result = try {
+                        gateway.exchange(current().baseUrl, org)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null // no network: try again, the session is still good
+                    }
+                    if (session.value !== before) return@launch // a login or logout was faster
+                    when (result) {
+                        is Exchange.Ok ->
+                            if (result.app == before.app) expire() else runCatching { store(result.app, org) }.onFailure { expire() }
+                        Exchange.Refused -> expire()
+                        null -> {
+                            delay(wait)
+                            wait = (wait * 2).coerceAtMost(RETRY_MAX_MS)
+                            continue
+                        }
+                    }
+                    return@launch
+                }
+            } finally {
+                renewing.value = false
+            }
+        }
+    }
+
+    private fun expire() {
         _state.update { if (it is AuthState.Authenticated) AuthState.Expired else it }
     }
 
-    private fun initialState(): AuthState {
-        if (notRequired) return AuthState.NotRequired
-        val token = token()
-        if (!token.complete) return AuthState.NeedsLogin
-        val expiresAt = token.expiresAt
-        if (expiresAt != null && clock.now().toEpochMilliseconds() >= expiresAt) return AuthState.Expired
-        return AuthState.Authenticated(expiresAt)
-    }
-
-    /** The token in memory; the first call reads the store, a concurrent login or logout wins. */
-    private fun token(): Token {
-        cache.value?.let { return it }
-        val loaded = Token(
-            secure.get(KEY_ID),
-            secure.get(KEY_SECRET),
-            secure.get(KEY_EXPIRES)?.toLongOrNull(),
-        )
-        cache.compareAndSet(null, loaded)
-        return cache.value ?: loaded
-    }
-
-    /** Takes the pending login state (memory first, then the store); it can be used only once. */
-    private fun consumeLoginState(): String? {
-        val inMemory = pendingState.getAndUpdate { null }
-        val stored = runCatching { secure.get(KEY_LOGIN_STATE) }.getOrNull()
-        runCatching { secure.remove(KEY_LOGIN_STATE) }
-        return inMemory ?: stored
-    }
-
-    private fun restore(previous: Token) {
-        runCatching {
-            if (previous.id != null) secure.put(KEY_ID, previous.id) else secure.remove(KEY_ID)
-            if (previous.secret != null) secure.put(KEY_SECRET, previous.secret) else secure.remove(KEY_SECRET)
-            if (previous.expiresAt != null) secure.put(KEY_EXPIRES, previous.expiresAt.toString()) else secure.remove(KEY_EXPIRES)
+    /** Stores both tokens or none; a failed store leaves the previous session. */
+    private fun store(app: String, org: String?) {
+        val previous = session.value
+        try {
+            write(app, org)
+        } catch (e: Throwable) {
+            runCatching { write(previous.app, previous.org) }
+            throw e
         }
+        session.value = Session(app, org)
+        _state.value = stateNow()
     }
 
-    private fun parse(url: Url): Map<String, String> {
-        val raw = url.encodedFragment.ifEmpty { url.encodedQuery }
-        val out = HashMap<String, String>()
-        parseQueryString(raw).forEach { name, values -> values.firstOrNull()?.let { out[name] = it } }
-        return out
+    private fun write(app: String?, org: String?) {
+        if (app != null) secure.put(KEY_APP, app) else secure.remove(KEY_APP)
+        if (org != null) secure.put(KEY_ORG, org) else secure.remove(KEY_ORG)
     }
 
-    private fun newLoginState(): String =
-        secureRandomBytes(LOGIN_STATE_BYTES).joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
+    private fun stateNow(): AuthState {
+        if (notRequired()) return AuthState.NotRequired
+        val s = session.value
+        if (s.app == null) return AuthState.NeedsLogin
+        val renewable = scope != null && gateway != null && s.org != null && !isOver(s.orgExpiresAt)
+        return if (isOver(s.appExpiresAt) && !renewable) AuthState.Expired else AuthState.Authenticated(s.appExpiresAt)
+    }
 
-    private companion object {
+    private fun notRequired() = hostOf(current().baseUrl) == OPEN_HOST
+
+    private fun isOver(expiresAt: Long?) = expiresAt != null && clock.now().toEpochMilliseconds() >= expiresAt
+
+    internal companion object {
+        const val TOKEN_HEADER = "cf-access-token"
         const val OPEN_HOST = "test.hanggok.net"
-        const val LOGIN_PATH = "/app/login"
-        const val CALLBACK_SCHEME = "dgbus"
-        const val CALLBACK_HOST = "auth"
-        const val CALLBACK = "$CALLBACK_SCHEME://$CALLBACK_HOST"
-        const val KEY_ID = "auth.id"
-        const val KEY_SECRET = "auth.secret"
-        const val KEY_EXPIRES = "auth.expiresAt"
-        const val KEY_LOGIN_STATE = "auth.loginState"
-        const val SECONDS_LIMIT = 100_000_000_000L
-        const val LOGIN_STATE_BYTES = 16
+        const val KEY_APP = "access.app"
+        const val KEY_ORG = "access.org"
+        const val RENEW_WINDOW_MS = 60_000L
+        const val RENEW_MAX = 3
+        const val RETRY_MS = 2_000L
+        const val RETRY_MAX_MS = 60_000L
 
         fun hostOf(baseUrl: String): String? = runCatching { Url(baseUrl).host }.getOrNull()
     }

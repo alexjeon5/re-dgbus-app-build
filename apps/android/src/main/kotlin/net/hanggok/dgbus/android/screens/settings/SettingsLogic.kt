@@ -1,5 +1,6 @@
 package net.hanggok.dgbus.android.screens.settings
 
+import net.hanggok.dgbus.ServerId
 import net.hanggok.dgbus.store.LayerKey
 import net.hanggok.dgbus.store.ThemePref
 
@@ -14,6 +15,9 @@ internal val THEME_OPTIONS: List<Pair<ThemePref, String>> = listOf(
     ThemePref.Dark to "다크",
     ThemePref.System to "시스템 따라",
 )
+
+/** The servers in the order of the settings. */
+internal val SERVER_OPTIONS: List<Pair<ServerId, String>> = ServerId.entries.map { it to it.label }
 
 /** Groups in the web order (public/index.html `#settings`). */
 internal val SETTINGS_GROUPS: List<SettingsGroup> = listOf(
@@ -69,6 +73,14 @@ internal sealed interface SettingsRow {
         override val key get() = "theme"
     }
 
+    data object Server : SettingsRow {
+        override val key get() = "server"
+    }
+
+    data object Update : SettingsRow {
+        override val key get() = "update"
+    }
+
     data class Header(val text: String) : SettingsRow {
         override val key get() = "h:$text"
     }
@@ -90,17 +102,25 @@ internal sealed interface SettingsRow {
     }
 }
 
-internal fun settingsRows(advancedOpen: Boolean, version: String): List<SettingsRow> {
+internal fun settingsRows(
+    advancedOpen: Boolean,
+    version: String,
+    loggedIn: Boolean = false,
+    canUpdate: Boolean = false,
+): List<SettingsRow> {
     val out = ArrayList<SettingsRow>()
     out += SettingsRow.Header("화면")
     out += SettingsRow.Theme
+    out += SettingsRow.Header("서버")
+    out += SettingsRow.Server
     for (g in SETTINGS_GROUPS) {
         out += SettingsRow.Header(g.title)
         g.toggles.forEach { out += SettingsRow.Toggle(it) }
     }
     out += SettingsRow.AdvancedFold
     if (advancedOpen) ADVANCED_GROUP.toggles.forEach { out += SettingsRow.Toggle(it) }
-    out += SettingsRow.Logout
+    if (canUpdate) out += SettingsRow.Update
+    if (loggedIn) out += SettingsRow.Logout
     if (version.isNotBlank()) out += SettingsRow.Version("버전 $version")
     return out
 }

@@ -12,28 +12,11 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
-import androidx.lifecycle.lifecycleScope
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
-import net.hanggok.dgbus.auth.AuthState
 import net.hanggok.dgbus.android.nav.DeepLinkInbox
 import net.hanggok.dgbus.android.nav.parseDeepLink
 import net.hanggok.dgbus.android.ride.RideSession
 import net.hanggok.dgbus.android.ui.DgTheme
 import net.hanggok.dgbus.android.ui.isDarkTheme
-
-internal fun shouldCompleteLogin(
-    scheme: String?,
-    host: String?,
-    authIsLoginState: Boolean,
-    fromRecreation: Boolean,
-): Boolean = !fromRecreation &&
-    authIsLoginState &&
-    scheme == "dgbus" &&
-    host == "auth"
-
-/** Set when a login callback was rejected; the login screen shows a short error until the next try. */
-internal val loginFailed = kotlinx.coroutines.flow.MutableStateFlow(false)
 
 class MainActivity : ComponentActivity() {
 
@@ -55,7 +38,6 @@ class MainActivity : ComponentActivity() {
                 }
             },
         )
-        handleAuthIntent(intent, fromRecreation = savedInstanceState != null)
         handleDeepLinkIntent(intent, fromRecreation = savedInstanceState != null)
 
         setContent {
@@ -81,7 +63,6 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleAuthIntent(intent, fromRecreation = false)
         handleDeepLinkIntent(intent, fromRecreation = false)
     }
 
@@ -91,35 +72,5 @@ class MainActivity : ComponentActivity() {
         val link = parseDeepLink(data.toString()) ?: return
         setIntent(Intent(intent).apply { setData(null) })
         if (!fromRecreation) DeepLinkInbox.offer(link)
-    }
-
-    private fun handleAuthIntent(intent: Intent?, fromRecreation: Boolean) {
-        val data = intent?.data ?: return
-        val scheme = data.scheme
-        val host = data.host
-        val authState = dgbus.auth.state.value
-        val authIsLoginState = authState is AuthState.NeedsLogin || authState is AuthState.Expired
-        if (scheme == "dgbus" && host == "auth") {
-            setIntent(Intent(intent).apply { setData(null) })
-        }
-        if (shouldCompleteLogin(
-                scheme = scheme,
-                host = host,
-                authIsLoginState = authIsLoginState,
-                fromRecreation = fromRecreation,
-            )
-        ) {
-            val callbackUrl = data.toString()
-            lifecycleScope.launch {
-                try {
-                    dgbus.auth.completeLogin(callbackUrl)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    // Rejected callback: stay on the login screen.
-                    loginFailed.value = true
-                }
-            }
-        }
     }
 }

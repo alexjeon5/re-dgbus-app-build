@@ -2,8 +2,7 @@ import SwiftUI
 import UIKit
 import AuthenticationServices
 
-/// First launch and token expiry: sign in through Cloudflare Access in the system browser,
-/// then hand the callback URL to the shared AuthManager.
+/// The original server without a usable token: sign in through Cloudflare Access in the system browser.
 struct LoginView: View {
     @EnvironmentObject private var env: AppEnvironment
     @EnvironmentObject private var auth: Store<AuthState>
@@ -32,6 +31,11 @@ struct LoginView: View {
             }
             .disabled(runner.isRunning)
             .glassButtonStyle()
+            Button("테스트 서버 사용") { env.backend.server.send(.setServer(.test)) }
+                .dgFont(.body)
+                .foregroundStyle(Tokens.accent)
+                .frame(minHeight: Tokens.touch)
+                .disabled(runner.isRunning)
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -39,50 +43,38 @@ struct LoginView: View {
     }
 }
 
-private final class OnceContinuation<T>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var continuation: CheckedContinuation<T, Never>?
-
-    init(_ continuation: CheckedContinuation<T, Never>) {
-        self.continuation = continuation
-    }
-
-    func resume(returning value: T) {
-        lock.lock()
-        let cont = continuation
-        continuation = nil
-        lock.unlock()
-        cont?.resume(returning: value)
-    }
-}
-
+/// Shows the login page while the shared core waits for the token, and closes the page when it is there.
 @MainActor
 final class WebLoginRunner: NSObject, ObservableObject, ASWebAuthenticationPresentationContextProviding {
     @Published private(set) var isRunning = false
-    private var session: ASWebAuthenticationSession?
+    private var closedByUser = false
 
+    /// nil when the user closed the page.
     func run(_ backend: DgbusBackend) async -> Bool? {
         guard !isRunning else { return nil }
         isRunning = true
-        defer {
-            session = nil
-            isRunning = false
-        }
-        guard let url = backend.loginUrl() else { return false }
-        let callback: URL? = await withCheckedContinuation { cont in
-            let gate = OnceContinuation(cont)
-            let s = ASWebAuthenticationSession(url: url, callbackURLScheme: "dgbus") { url, _ in
-                gate.resume(returning: url)
-            }
-            s.presentationContextProvider = self
-            s.prefersEphemeralWebBrowserSession = false
-            session = s
-            if !s.start() {
-                gate.resume(returning: nil)
+        closedByUser = false
+        defer { isRunning = false }
+        guard let url = await backend.beginLogin() else { return false }
+        let wait = Task { await backend.awaitLogin() }
+        // The page never calls back: the token comes from the transfer service.
+        let session = ASWebAuthenticationSession(url: url, callbackURLScheme: "dgbus") { [weak self] _, _ in
+            Task { @MainActor in
+                // Closed right after signing in: the token may still be on its way.
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
+                self?.closedByUser = true
+                wait.cancel()
             }
         }
-        guard let callback else { return false }
-        return await backend.completeLogin(callbackUrl: callback.absoluteString)
+        session.presentationContextProvider = self
+        session.prefersEphemeralWebBrowserSession = false
+        guard session.start() else {
+            wait.cancel()
+            return false
+        }
+        let ok = await wait.value
+        session.cancel()
+        return ok ? true : (closedByUser ? nil : false)
     }
 
     func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {

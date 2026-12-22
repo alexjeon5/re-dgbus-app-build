@@ -13,19 +13,26 @@ import kotlinx.coroutines.launch
 import net.hanggok.dgbus.Dgbus
 import net.hanggok.dgbus.DgbusConfig
 import net.hanggok.dgbus.platform.PlatformDeps
+import net.hanggok.dgbus.android.login.LoginFlow
 import net.hanggok.dgbus.android.nav.RideNotifier
+import net.hanggok.dgbus.android.update.UpdateInstaller
 import net.hanggok.dgbus.android.widget.FavoriteArrivalWidget
 import net.hanggok.dgbus.android.widget.WidgetUpdater
 
 class DgbusApp : Application() {
     val dgbus: Dgbus by lazy {
         Dgbus(
-            config = DgbusConfig(baseUrl = BuildConfig.BASE_URL),
+            config = DgbusConfig(appBuild = BuildConfig.VERSION_CODE, updateBaseUrl = BuildConfig.UPDATE_BASE_URL),
             platform = PlatformDeps(this),
         )
     }
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    /** Lives with the process: the login goes on while the browser covers the activity. */
+    val login: LoginFlow by lazy { LoginFlow(this, dgbus.auth, appScope) }
+
+    val updateInstaller: UpdateInstaller by lazy { UpdateInstaller(this, appScope) }
 
     override fun onCreate() {
         super.onCreate()

@@ -56,6 +56,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import net.hanggok.dgbus.auth.AuthState
 import net.hanggok.dgbus.ConnectionState
 import net.hanggok.dgbus.Dgbus
+import net.hanggok.dgbus.ServerId
+import net.hanggok.dgbus.android.update.UpdateScreen
 import net.hanggok.dgbus.store.FavoritesStore
 import net.hanggok.dgbus.android.nav.DeepLinkInbox
 import net.hanggok.dgbus.android.nav.Dest
@@ -82,6 +84,8 @@ fun AppRoot(dgbus: Dgbus) {
     val authState by dgbus.auth.state.collectAsStateWithLifecycle()
     val colors = Dg.colors
     val noticeActions = remember { NoticeActions() }
+    val app = LocalContext.current.applicationContext as DgbusApp
+    val update = dgbus.updates?.prompt?.collectAsStateWithLifecycle()?.value
 
     CompositionLocalProvider(LocalDgbus provides dgbus, LocalNoticeActions provides noticeActions) {
     Box(
@@ -91,13 +95,13 @@ fun AppRoot(dgbus: Dgbus) {
     ) {
         when {
             connection is ConnectionState.UpdateRequired -> {
-                UpdateRequiredScreen()
+                UpdateRequiredScreen(onUpdate = dgbus.updates?.takeIf { it.enabled }?.let { u -> { u.checkNow() } })
             }
             authState is AuthState.NeedsLogin || authState is AuthState.Expired -> {
                 LoginScreen(
-                    auth = dgbus.auth,
+                    login = app.login,
                     state = authState,
-                    onDone = {},
+                    onUseTestServer = { dgbus.servers.select(ServerId.Test) },
                 )
             }
             else -> {
@@ -115,6 +119,10 @@ fun AppRoot(dgbus: Dgbus) {
                 .padding(bottom = 16.dp, start = 16.dp, end = 16.dp),
         ) {
             ReconnectBanner(onRetry = { dgbus.retryNow() })
+        }
+
+        if (update != null) {
+            UpdateScreen(update = update, installer = app.updateInstaller, onLater = { dgbus.updates?.later() })
         }
     }
     }
@@ -373,6 +381,8 @@ private fun ModalContent(dest: Dest, dgbus: Dgbus, vm: NavViewModel, onBack: () 
             SettingsScreen(
                 settings = dgbus.settings,
                 auth = dgbus.auth,
+                servers = dgbus.servers,
+                updates = dgbus.updates,
                 onBack = onBack,
                 overlay = overlay,
             )
@@ -528,8 +538,9 @@ private fun ReconnectBanner(onRetry: () -> Unit) {
 }
 
 @Composable
-private fun UpdateRequiredScreen() {
+private fun UpdateRequiredScreen(onUpdate: (suspend () -> Unit)?) {
     val colors = Dg.colors
+    val scope = rememberCoroutineScope()
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -538,7 +549,10 @@ private fun UpdateRequiredScreen() {
     ) {
         Text(
             text = "앱을 업데이트해주세요",
-            color = colors.fg,
+            modifier = if (onUpdate == null) Modifier else Modifier
+                .dgClickable(role = Role.Button) { scope.launch { onUpdate() } }
+                .padding(16.dp),
+            color = if (onUpdate == null) colors.fg else colors.accent,
             fontSize = 16.sp,
             fontWeight = DgTokens.Type.strongWeight,
         )

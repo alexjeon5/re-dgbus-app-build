@@ -2,9 +2,9 @@ name: App iOS
 on:
   push:
     branches: [main, app, 'app-*']
-    paths: ['apps/ios/**', 'apps/shared/**', 'apps/design/**', 'apps/gradle/**', 'apps/*.gradle.kts', 'apps/gradle.properties', '.github/workflows/app-ios.yml']
+    paths: ['apps/ios/**', 'apps/shared/**', 'apps/design/**', 'apps/CHANGES.md', 'apps/release_info.py', 'apps/gradle/**', 'apps/*.gradle.kts', 'apps/gradle.properties', '.github/workflows/app-ios.yml']
   pull_request:
-    paths: ['apps/ios/**', 'apps/shared/**', 'apps/design/**', 'apps/gradle/**', 'apps/*.gradle.kts', 'apps/gradle.properties', '.github/workflows/app-ios.yml']
+    paths: ['apps/ios/**', 'apps/shared/**', 'apps/design/**', 'apps/CHANGES.md', 'apps/release_info.py', 'apps/gradle/**', 'apps/*.gradle.kts', 'apps/gradle.properties', '.github/workflows/app-ios.yml']
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -49,13 +49,15 @@ jobs:
       - name: Build unsigned (Release, device)
         env:
           NAVER_MAP_CLIENT_ID: ${{ secrets.NAVER_MAP_CLIENT_ID }}
+          DGBUS_UPDATE_BASE_URL: ${{ secrets.DGBUS_UPDATE_BASE_URL }}
         run: >-
           xcodebuild -project DgbusApp.xcodeproj -scheme DgbusApp -configuration Release
           -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build
           CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
           CODE_SIGN_ENTITLEMENTS=""
           CURRENT_PROJECT_VERSION="${{ github.run_number }}"
-          NAVER_MAP_CLIENT_ID="$NAVER_MAP_CLIENT_ID" build
+          NAVER_MAP_CLIENT_ID="$NAVER_MAP_CLIENT_ID"
+          DGBUS_UPDATE_BASE_URL="$DGBUS_UPDATE_BASE_URL" build
       - name: Package unsigned IPA
         run: |
           app=$(find build -type d -name DgbusApp.app -path '*Release-iphoneos*' | head -1)
@@ -76,9 +78,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          notes="branch: ${GITHUB_REF_NAME}
-          commit: ${GITHUB_SHA}
-          built: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          notes=$(python3 ../release_info.py notes)
           if gh release view ipa-latest >/dev/null 2>&1; then
             git tag -f ipa-latest "$GITHUB_SHA"
             git push -f origin refs/tags/ipa-latest

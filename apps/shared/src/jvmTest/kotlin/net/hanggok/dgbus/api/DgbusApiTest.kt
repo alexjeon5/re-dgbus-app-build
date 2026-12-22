@@ -30,7 +30,7 @@ class DgbusApiTest {
     private class Fixture(val api: DgbusApi, val requests: MutableList<HttpRequestData>)
 
     private fun fixture(
-        extraHeaders: () -> Map<String, String> = { emptyMap() },
+        extraHeaders: (String) -> Map<String, String> = { emptyMap() },
         onAuthRejected: () -> Unit = {},
         handler: MockRequestHandleScope.(HttpRequestData) -> HttpResponseData,
     ): Fixture {
@@ -42,7 +42,7 @@ class DgbusApiTest {
         return Fixture(DgbusApi(createHttpClient(config, extraHeaders, engine, onAuthRejected), config), seen)
     }
 
-    private val tokenHeaders = { mapOf("CF-Access-Client-Id" to "id", "CF-Access-Client-Secret" to "secret") }
+    private val tokenHeaders: (String) -> Map<String, String> = { mapOf("CF-Access-Client-Id" to "id", "CF-Access-Client-Secret" to "secret") }
 
     private fun MockRequestHandleScope.ok(body: String, headers: io.ktor.http.Headers = jsonHeaders) =
         respond(body, HttpStatusCode.OK, headers)

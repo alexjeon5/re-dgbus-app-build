@@ -115,6 +115,7 @@ class LiveHubTest {
         tuning: HubTuning = HubTuning(jitter = 0.0),
         onAuthRejected: () -> Unit = {},
         wallClock: () -> Long = { currentTime },
+        current: () -> DgbusConfig = { config },
     ): LiveHub = LiveHub(
         config = config,
         client = HttpClient(MockEngine { respond("") }),
@@ -125,6 +126,7 @@ class LiveHubTest {
         timeSource = testTimeSource,
         onAuthRejected = onAuthRejected,
         wallClock = wallClock,
+        current = current,
     )
 
     private suspend fun TestScope.advance(ms: Long) {
@@ -858,5 +860,75 @@ class LiveHubTest {
         advance(5_000)
         assertTrue(got.isNotEmpty())
         assertTrue(got.all { it == listOf("lat36.2") }, "only the new target's answers: $got")
+    }
+
+    // --- server change ---
+
+    private val original = DgbusConfig(baseUrl = "https://bus.hanggok.net", liveSocket = false)
+
+    @Test
+    fun aServerWithoutASocketIsPolledFromTheStartAndCountsAsLive() = runTest {
+        val conn = FakeConnector({ currentTime }) { FakeWs() }
+        var ok = true
+        val hub = hub(conn, fetcher = { if (ok) ContractFiles.parseObject("""{"vehicles":[]}""") else error("down") }, current = { original })
+        val sub = hub.open(routes)
+        runCurrent()
+        sub.updates.first()
+        assertEquals(ConnectionState.Live, hub.connection.value)
+        ok = false
+        advance(1_000)
+        assertEquals(ConnectionState.Offline, hub.connection.value)
+        ok = true
+        advance(5_000)
+        assertEquals(ConnectionState.Live, hub.connection.value)
+        advance(20 * 60_000)
+        assertEquals(0, conn.times.size)
+    }
+
+    @Test
+    fun aServerChangeMovesTheOpenSubscriptionsBothWays() = runTest {
+        var active = config
+        var polls = 0
+        val conn = FakeConnector({ currentTime }) { FakeWs() }
+        val hub = hub(
+            conn, current = { active },
+            fetcher = { polls++; ContractFiles.parseObject("""{"vehicles":[{"id":"polled"}]}""") },
+        )
+        val sub = hub.open(routes)
+        runCurrent()
+        assertEquals(1, conn.sockets.single().sentOfType("sub").size)
+
+        active = original
+        hub.onServerChanged()
+        runCurrent()
+        assertTrue(conn.sockets[0].closed)
+        assertEquals(listOf("polled"), vehicleIds(sub.updates.first()))
+        assertEquals(ConnectionState.Live, hub.connection.value)
+
+        active = config
+        hub.onServerChanged()
+        runCurrent()
+        assertEquals(1, conn.sockets[1].sentOfType("sub").size)
+        val before = polls
+        advance(10_000)
+        assertEquals(before, polls)
+
+        sub.close()
+        runCurrent()
+        assertEquals(1, conn.sockets[1].sentOfType("unsub").size)
+    }
+
+    @Test
+    fun aServerChangeRevivesAHubThatWasToldToUpdate() = runTest {
+        var active = config
+        val conn = FakeConnector({ currentTime }) { FakeWs(sendHello = false).also { it.serverClose(4426) } }
+        val hub = hub(conn, current = { active }, fetcher = { ContractFiles.parseObject("""{"vehicles":[]}""") })
+        hub.open(routes)
+        runCurrent()
+        assertEquals(ConnectionState.UpdateRequired, hub.connection.value)
+        active = original
+        hub.onServerChanged()
+        runCurrent()
+        assertEquals(ConnectionState.Live, hub.connection.value)
     }
 }

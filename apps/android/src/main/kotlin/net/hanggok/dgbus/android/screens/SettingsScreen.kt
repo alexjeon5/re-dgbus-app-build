@@ -36,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
@@ -47,6 +48,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import net.hanggok.dgbus.auth.AuthManager
 import net.hanggok.dgbus.auth.AuthState
+import net.hanggok.dgbus.android.screens.settings.SERVER_OPTIONS
 import net.hanggok.dgbus.android.screens.settings.THEME_OPTIONS
 import net.hanggok.dgbus.android.screens.settings.SettingsRow
 import net.hanggok.dgbus.android.screens.settings.ToggleSpec
@@ -57,13 +59,17 @@ import net.hanggok.dgbus.android.ui.DgTokens
 import net.hanggok.dgbus.android.ui.FlatIconButton
 import net.hanggok.dgbus.android.ui.SectionHeader
 import net.hanggok.dgbus.store.SettingsStore
-import net.hanggok.dgbus.store.ThemePref
+import net.hanggok.dgbus.ServerStore
+import net.hanggok.dgbus.update.AppUpdates
+import net.hanggok.dgbus.update.UpdateCheck
 import net.hanggok.dgbus.store.get
 
 @Composable
 fun SettingsScreen(
     settings: SettingsStore,
     auth: AuthManager,
+    servers: ServerStore,
+    updates: AppUpdates?,
     onBack: () -> Unit,
     /** Drawn inside a sheet over the map: the sheet supplies the surface and the status bar room. */
     overlay: Boolean = false,
@@ -74,8 +80,14 @@ fun SettingsScreen(
     val authState by auth.state.collectAsState()
     val scope = rememberCoroutineScope()
     var advancedOpen by rememberSaveable { mutableStateOf(false) }
-    val rows = remember(advancedOpen) { settingsRows(advancedOpen, BuildConfig.VERSION_NAME) }
-    val canLogout = authState !is AuthState.NeedsLogin
+    val server by servers.current.collectAsState()
+    val loggedIn = authState is AuthState.Authenticated
+    val canUpdate = updates?.enabled == true
+    val rows = remember(advancedOpen, loggedIn, canUpdate) {
+        settingsRows(advancedOpen, "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", loggedIn, canUpdate)
+    }
+    var checking by remember { mutableStateOf(false) }
+    var checked by remember { mutableStateOf<UpdateCheck?>(null) }
 
     Column(
         modifier = if (overlay) {
@@ -109,10 +121,35 @@ fun SettingsScreen(
         ) {
             items(items = rows, key = { it.key }) { row ->
                 when (row) {
-                    SettingsRow.Theme -> ThemeSegmentedControl(
+                    SettingsRow.Theme -> SegmentedControl(
+                        options = THEME_OPTIONS,
                         selected = themePref,
                         onSelect = settings::setTheme,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+                    SettingsRow.Server -> SegmentedControl(
+                        options = SERVER_OPTIONS,
+                        selected = server,
+                        onSelect = servers::select,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+                    SettingsRow.Update -> ActionRow(
+                        text = "업데이트 확인",
+                        color = colors.fg,
+                        value = when {
+                            checking -> "확인 중"
+                            checked == UpdateCheck.UpToDate -> "최신 버전"
+                            checked == UpdateCheck.Failed -> "확인 실패"
+                            else -> null
+                        },
+                        enabled = !checking,
+                        onClick = {
+                            checking = true
+                            scope.launch {
+                                checked = updates?.checkNow()
+                                checking = false
+                            }
+                        },
                     )
                     is SettingsRow.Header -> SectionHeader(row.text)
                     is SettingsRow.Toggle -> ToggleRow(
@@ -125,8 +162,9 @@ fun SettingsScreen(
                         open = advancedOpen,
                         onClick = { advancedOpen = !advancedOpen },
                     )
-                    SettingsRow.Logout -> LogoutRow(
-                        enabled = canLogout,
+                    SettingsRow.Logout -> ActionRow(
+                        text = "로그아웃",
+                        color = colors.err,
                         onClick = { scope.launch { auth.logout() } },
                     )
                     is SettingsRow.Version -> Text(
@@ -215,8 +253,7 @@ private fun FoldRow(text: String, open: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun LogoutRow(enabled: Boolean, onClick: () -> Unit) {
-    val colors = Dg.colors
+private fun ActionRow(text: String, color: Color, value: String? = null, enabled: Boolean = true, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -224,20 +261,18 @@ private fun LogoutRow(enabled: Boolean, onClick: () -> Unit) {
             .dgClickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text(
-            text = "로그아웃",
-            color = if (enabled) colors.err else colors.muted,
-            fontSize = DgTokens.Type.bodySize,
-            fontWeight = FontWeight.Medium,
-        )
+        Text(text = text, color = color, fontSize = DgTokens.Type.bodySize, fontWeight = FontWeight.Medium)
+        if (value != null) Text(text = value, color = Dg.colors.muted, fontSize = DgTokens.Type.bodySize)
     }
 }
 
 @Composable
-private fun ThemeSegmentedControl(
-    selected: ThemePref,
-    onSelect: (ThemePref) -> Unit,
+private fun <T> SegmentedControl(
+    options: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = Dg.colors
@@ -246,7 +281,7 @@ private fun ThemeSegmentedControl(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        THEME_OPTIONS.forEach { (pref, label) ->
+        options.forEach { (pref, label) ->
             val isSelected = pref == selected
             Box(
                 modifier = Modifier

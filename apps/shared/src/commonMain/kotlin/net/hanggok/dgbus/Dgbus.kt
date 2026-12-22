@@ -1,6 +1,7 @@
 package net.hanggok.dgbus
 
 import com.russhwolf.settings.Settings
+import io.ktor.client.HttpClient
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -8,10 +9,12 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import net.hanggok.dgbus.auth.AuthState
 import net.hanggok.dgbus.api.DgbusApi
 import net.hanggok.dgbus.api.createHttpClient
+import net.hanggok.dgbus.auth.AccessGateway
 import net.hanggok.dgbus.auth.AuthManager
 import net.hanggok.dgbus.live.LiveHub
 import net.hanggok.dgbus.platform.PlatformDeps
@@ -25,6 +28,7 @@ import net.hanggok.dgbus.store.SettingsStore
 import net.hanggok.dgbus.store.StopCatalogCache
 import net.hanggok.dgbus.store.StopStore
 import net.hanggok.dgbus.store.systemNowMs
+import net.hanggok.dgbus.update.AppUpdates
 
 /**
  * Entry point of the shared module, one per app process:
@@ -66,23 +70,39 @@ class Dgbus private constructor(parts: Parts) : AutoCloseable {
         val prefs: Settings? = null,
         /** Wall clock of the notice bar (toast expiry); tests inject their own. */
         val nowMs: () -> Long = ::systemNowMs,
+        val servers: ServerStore = ServerStore(prefs),
+        val config: DgbusConfig = DgbusConfig(),
+        val updateClient: HttpClient? = null,
     ) {
         companion object {
             fun create(config: DgbusConfig, platform: PlatformDeps): Parts {
                 val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + uncaughtHandler)
-                val auth = AuthManager(config, SecureStore(platform))
+                val prefs: Settings = createSettings(platform)
+                val servers = ServerStore(prefs, config)
+                val current = { servers.config }
+                val loginClient = AccessGateway.httpClient()
+                val auth = AuthManager(
+                    config, SecureStore(platform), gateway = AccessGateway(loginClient), scope = scope, current = current,
+                )
                 // The client adds the auth headers to every request, the WebSocket handshake included.
-                val client = createHttpClient(config, auth::headers, onAuthRejected = auth::onServerRejected)
+                val client = createHttpClient(config, auth::headers, onAuthRejected = auth::onServerRejected, current = current)
                 val api = DgbusApi(client, config)
-                val hub = LiveHub(config, client, api, scope, onAuthRejected = auth::onServerRejected)
+                val hub = LiveHub(config, client, api, scope, onAuthRejected = auth::onServerRejected, current = current)
+                scope.launch {
+                    servers.current.drop(1).collect {
+                        auth.onServerChanged()
+                        hub.onServerChanged()
+                    }
+                }
                 // A new login wakes the hub out of its auth pause.
                 scope.launch {
                     auth.state.collect { if (it is AuthState.Authenticated) hub.retryNow() }
                 }
-                val prefs: Settings = createSettings(platform)
+                val updateClient = AppUpdates.httpClient()
                 return Parts(
                     auth, hub, api, FavoritesStore(prefs), SettingsStore(prefs), scope,
-                    closeables = listOf(AutoCloseable { client.close() }), prefs = prefs,
+                    closeables = listOf(client, loginClient, updateClient).map { AutoCloseable { it.close() } }, prefs = prefs,
+                    servers = servers, config = config, updateClient = updateClient,
                 )
             }
         }
@@ -102,6 +122,9 @@ class Dgbus private constructor(parts: Parts) : AutoCloseable {
     val favorites: FavoritesStore = parts.favorites
     val settings: SettingsStore = parts.settings
 
+    /** The server in use; [ServerStore.select] switches the running app over. */
+    val servers: ServerStore = parts.servers
+
     val connection: StateFlow<ConnectionState> get() = feed.connection
 
     fun homeStore(): HomeStore = HomeStore(feed, scope, api = api, catalog = catalog, favorites = favorites, settings = settings)
@@ -113,7 +136,10 @@ class Dgbus private constructor(parts: Parts) : AutoCloseable {
     fun routeStore(routeId: String, routeNo: String?): RouteStore = RouteStore(routeId, feed, api, scope, routeNoHint = routeNo, favorites = favorites, settings = settings, catalog = catalog)
 
     /** The app came to the foreground: reconnects a dead socket. Call from the app lifecycle (Android onStart/onResume, iOS scenePhase active). */
-    fun onForeground() = feed.onForeground()
+    fun onForeground() {
+        feed.onForeground()
+        updates?.checkSometimes()
+    }
 
     /** The app went to the background. */
     fun onBackground() = feed.onBackground()
@@ -150,6 +176,11 @@ class Dgbus private constructor(parts: Parts) : AutoCloseable {
 
     private val noticeCenter by lazy { net.hanggok.dgbus.store.NoticeCenter(nowMs) }
     fun notices(): net.hanggok.dgbus.store.NoticeCenter = noticeCenter
+
+    /** Newer builds of the app; null in tests. */
+    val updates: AppUpdates? = parts.updateClient?.let { client ->
+        AppUpdates(parts.config.updateBaseUrl, parts.config.appBuild, client, scope)
+    }
 
     fun rideController(routeStore: RouteStore): net.hanggok.dgbus.store.RideController =
         net.hanggok.dgbus.store.RideController(routeStore, prefs, settings.layers, noticeCenter)

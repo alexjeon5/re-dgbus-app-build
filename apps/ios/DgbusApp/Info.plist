@@ -16,6 +16,7 @@
 		<key>CFBundleURLName</key><string>com.hanggok.dgbus</string>
 		<key>CFBundleURLSchemes</key><array><string>dgbus</string></array>
 	</dict></array>
+	<key>DgbusUpdateBaseURL</key><string>$(DGBUS_UPDATE_BASE_URL)</string>
 	<key>LSRequiresIPhoneOS</key><true/>
 	<key>NMFNcpKeyId</key><string>$(NAVER_MAP_CLIENT_ID)</string>
 	<key>NSLocationWhenInUseUsageDescription</key><string>내 주변 정류장과 버스를 보여주려고 위치를 써.</string>

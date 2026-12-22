@@ -12,6 +12,9 @@ enum StoreIntent {
     case removeFavorite(String)
     case moveFavorite(from: Int, to: Int)
     case setTheme(ThemePref)
+    case setServer(ServerUi)
+    /// Closes the announcement of a new build.
+    case updateLater
     case setLayer(LayerKeyUi, Bool)
     // home
     case backToMe

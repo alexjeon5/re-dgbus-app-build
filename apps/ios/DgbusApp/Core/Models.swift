@@ -13,6 +13,28 @@ enum ConnectionState: Equatable {
     case connecting, live, polling, offline, updateRequired
 }
 
+/// The servers the app can use (shared `ServerId`).
+enum ServerUi: CaseIterable {
+    case test, original
+
+    var title: String {
+        switch self {
+        case .test: return "테스트"
+        case .original: return "오리지널"
+        }
+    }
+}
+
+/// A newer build of the app (shared `AppUpdate`).
+struct AppUpdateUi: Equatable {
+    let versionName: String
+    let notes: [String]
+    let ipaUrl: String
+    let manifestUrl: String
+}
+
+enum UpdateCheckUi { case newer, upToDate, failed, off }
+
 enum AuthState: Equatable {
     case notRequired, needsLogin
     case authenticated(expiresAt: Int64?)

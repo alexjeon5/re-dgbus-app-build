@@ -15,6 +15,7 @@ struct DgbusApp: App {
                 .environmentObject(env.backend.layers)
                 .environmentObject(env.backend.favorites)
                 .environmentObject(env.backend.auth)
+                .environmentObject(env.backend.server)
                 .environmentObject(env.backend.notices)
                 .preferredColorScheme(env.scheme)
                 .onOpenURL { env.router.open(url: $0) }

@@ -5,6 +5,10 @@ import Foundation
 final class FakeBackend: DgbusBackend {
     let connection: Store<ConnectionState>
     let auth: Store<AuthState>
+    let server: Store<ServerUi>
+    let update: Store<AppUpdateUi?>
+    let updatesEnabled = true
+    private let updateCont: AsyncStream<AppUpdateUi?>.Continuation
     let favorites: Store<[Favorite]>
     let theme: Store<ThemePref>
     let layers: Store<MapLayersUi>
@@ -40,6 +44,18 @@ final class FakeBackend: DgbusBackend {
 
         connection = Store(initial: .live, updates: c.stream)
         auth = Store(initial: .notRequired, updates: a.stream)
+        let sv = AsyncStream<ServerUi>.makeStream()
+        server = Store(initial: .test, updates: sv.stream, send: { intent in
+            if case .setServer(let s) = intent {
+                sv.continuation.yield(s)
+                a.continuation.yield(s == .original ? .needsLogin : .notRequired)
+            }
+        })
+        let up = AsyncStream<AppUpdateUi?>.makeStream()
+        updateCont = up.continuation
+        update = Store(initial: nil, updates: up.stream, send: { intent in
+            if case .updateLater = intent { up.continuation.yield(nil) }
+        })
         theme = Store(initial: .system, updates: t.stream, send: { intent in
             if case .setTheme(let p) = intent { t.continuation.yield(p) }
         })
@@ -399,8 +415,13 @@ final class FakeBackend: DgbusBackend {
     func onForeground() {}
     func onBackground() {}
 
-    func loginUrl() -> URL? { URL(string: "https://test.hanggok.net/") }
-    func completeLogin(callbackUrl: String) async -> Bool { authCont.yield(.authenticated(expiresAt: nil)); return true }
+    func checkForUpdate() async -> UpdateCheckUi {
+        updateCont.yield(AppUpdateUi(versionName: "0.1.0 (99)", notes: ["서버 전환", "앱 업데이트"], ipaUrl: "", manifestUrl: ""))
+        return .newer
+    }
+
+    func beginLogin() async -> URL? { URL(string: "https://example.com/") }
+    func awaitLogin() async -> Bool { authCont.yield(.authenticated(expiresAt: nil)); return true }
     func logout() async { authCont.yield(.needsLogin) }
 
     // MARK: helpers
