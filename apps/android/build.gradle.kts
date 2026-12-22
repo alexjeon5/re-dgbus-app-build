@@ -23,6 +23,8 @@ android {
             "https://github.com/alexjeon5/re-dgbus-app-build/releases/download/apk-latest/"
         buildConfigField("String", "UPDATE_BASE_URL", "\"$updates\"")
     }
+    // CI signs with a fixed key: Android installs an update only over an app with the same signature.
+    System.getenv("DEBUG_KEYSTORE")?.let { path -> signingConfigs.getByName("debug") { storeFile = file(path) } }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
